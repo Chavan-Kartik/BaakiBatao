@@ -8,6 +8,8 @@ settlement letter does not add up. **Tell me the rest.**
 
 **Your insurer sent you a deduction sheet. This tells you which parts of it they can defend, which parts they cannot, and which parts nobody can yet explain.**
 
+**Try it: [baakibatao.vercel.app](https://baakibatao.vercel.app)** · no sign-in · every document on it is made up
+
 Built for **Bharat Builds Tour: First Commit**, 17 to 20 September 2026 · **Track:** Ship It · **Team:** The Two-Pizza Team · Code `W932ZK`
 
 ## How it works
@@ -32,6 +34,7 @@ The system independently reconstructs what the settlement *should* have been as 
   - [Imagine that](#imagine-that)
   - [How it works](#how-it-works)
   - [Contents](#contents)
+  - [Try it in your browser](#try-it-in-your-browser)
   - [Why this exists](#why-this-exists)
   - [What it actually produces](#what-it-actually-produces)
   - [How a claim moves through it](#how-a-claim-moves-through-it)
@@ -52,6 +55,40 @@ The system independently reconstructs what the settlement *should* have been as 
     - [What the detection numbers are, and are not](#what-the-detection-numbers-are-and-are-not)
   - [Sources](#sources)
 
+
+---
+
+## Try it in your browser
+
+[baakibatao.vercel.app](https://baakibatao.vercel.app) opens on the worked example below, already settled.
+There is no server behind it: your browser reads the documents, checks the settlement and signs the certificate.
+
+| | |
+| --- | --- |
+| ![The sample claim, settled](docs/screenshots/sample-claim.png) | ![Checking what was read against the document](docs/screenshots/check-what-was-read.png) |
+| **The sample claim.** Pick a bill line to read the working, the clause and the place on the page it came from. | **Check what was read.** Nothing is calculated until you confirm it. |
+| ![A changed certificate failing its check](docs/screenshots/certificate.png) | ![The test lab](docs/screenshots/test-lab.png) |
+| **The certificate.** Change one paise and watch the check fail. | **The test lab.** Runs the 200 made-up claims from the evaluation in front of you. |
+
+- **Try it with documents.** Five sample packs, one click each or as PDFs to download: cuts taken too far, a fair
+  settlement, a bill that does not add up, lines it cannot place, and photos of paper. You can also add your own.
+- **Ask what if.** Change the room limit, co-pay, cover left or rider, and the claim is worked out again.
+- **Draft the letter.** Exact figures and quoted clauses, to print or copy.
+
+The same code runs in two editions. The difference is what surrounds it:
+
+| | Live site | AWS edition |
+| --- | --- | --- |
+| Reads documents with | pdf.js, and Tesseract for photos, on your device | Textract |
+| Hides personal details with | Fixed patterns: Aadhaar, PAN, GSTIN, phone, email. **Names are not detected** | The same patterns and Comprehend |
+| Keeps cases in | Your browser, for 24 hours | DynamoDB and S3, for 24 hours |
+| Signs certificates with | A key made in your browser. It shows a certificate has not changed, **not who issued it** | A KMS key |
+| Writes the letter from | The engine's own figures and clause text. No AI model | The same figures; Bedrock prose is opt-in |
+| Hosted | Yes | Not at the moment. Deploy it with the steps in [Deploy to AWS](#deploy-to-aws) |
+
+**Reading your own papers is experimental.** It has been tested only on the made-up documents here, so there is no
+accuracy figure for real hospital bills. You confirm every detail first, and anything it cannot read stays blank.
+Limits for a particular illness and waiting periods are not read.
 
 ---
 
@@ -250,6 +287,7 @@ the deterministic core runs entirely in your browser.
 pnpm install
 pnpm verify          # typecheck · lint · dep:cruise · test
 pnpm dev             # API on http://localhost:3000 + UI on http://localhost:5173
+pnpm web:build:demo  # the live site, as static files in packages/web/dist
 ```
 
 Or in containers (Docker Desktop running) — the whole system in a sandbox, no credentials,
@@ -398,7 +436,7 @@ three independent places so it cannot rot — ESLint `no-restricted-imports`, a
 code-review convention.
 
 ```bash
-pnpm dep:cruise      # 0 violations across 207 modules and 620 dependencies
+pnpm dep:cruise      # 0 errors across 265 modules and 878 dependencies
 ```
 
 → [ADR 003](docs/decisions/003-model-never-computes-money.md) · [ADR 004](docs/decisions/004-redaction-gate-enables-cross-region-bedrock.md) · [ADR 005](docs/decisions/005-confidence-from-margin-not-self-report.md) · [ADR 007](docs/decisions/007-engine-purity-enforced-mechanically.md)
@@ -452,8 +490,9 @@ packages/
   contracts/   shared types + zod schemas — the frozen seam every package builds against
   engine/      the pure waterfall: interpreter, 7 steps, the invariant
   rulepack/    rules as data: clauses, categories, step order, rounding policy
+  pipeline/    the stages between the documents and the engine, shared by the server, Lambda and browser editions
   normalise/   tier 1 of the normalisation cascade — the lexicon, exact and trigram-fuzzy
-  api/         the case API: uploads, the pipeline runner, events, certificates (better-auth mounted, ungated)
+  api/         the case API: uploads, events, certificates (better-auth mounted, ungated)
   functions/   the Lambda handlers: one per state, the API on Lambda, the eval sweep
   infra/       AWS CDK — six stacks, cdk-nag clean
   eval/        corpus generation, fault injection, degradation, detection-rate harness
@@ -515,13 +554,14 @@ a clause against a line; it does not advise you on your rights.
 | `@fc/engine`    | **All seven step reducers implemented**, plus the interpreter, `Paise` arithmetic and the reconciliation invariant.                                                                                                                                                                            |
 | `@fc/rulepack`  | All six IRDAI bright-line clauses encoded as data, validated, hashed. 73 line categories with the category ↔ clause contract asserted at load time.                                                                                                                                            |
 | `@fc/normalise` | Tier 1 of the cascade: the lexicon built from the rulepack's aliases, exact and trigram-fuzzy, one calibrated threshold. Pure; tiers 2–3 plug in through an `Escalation` hook — **not yet wired**.                                                                                             |
-| `@fc/api`       | The product slice: typed uploads, the §11 pipeline as in-process stages, SSE events, checksum pause and correction resume, certificates and replay verification. better-auth is mounted and scopes cases to an owner, but gates nothing. Behind `CaseStore` / `DocumentStorage` / `PipelineRunner` interfaces. |
+| `@fc/pipeline`  | The stages shared by every edition: structured reading, table and schedule parsing, masking, checksum pause and correction, certificates, replay and the letter. No Node or AWS imports, held by a dependency rule. |
+| `@fc/api`       | The case API over `@fc/pipeline`: typed uploads, SSE events, corrections, certificates and replay verification. better-auth is mounted and scopes cases to an owner, but gates nothing. Behind `CaseStore` / `DocumentStorage` / `PipelineRunner` interfaces. |
 | `@fc/functions` | **All handlers.** One per state of the state machine, the Hono app on Lambda (HTTP API + streaming URL), the DynamoDB `CaseStore` and better-auth adapter, the Textract parser with bbox provenance, the eval sweep.                                                                           |
 | `@fc/infra`     | **All six stacks**, synthesising clean under `cdk-nag`. Bedrock prose opt-in; tiers 2–3, Bedrock document classification and Guardrails not yet wired — the gaps are listed in [`docs/aws.md` §2](docs/aws.md).                                                                                |
-| `@fc/eval`      | Seeded corpus over four admission archetypes, six fault operators, lawful controls, a degradation profile, the threshold sweep, the two-profile `eval:assert` gate. PDF rendering (and so a real Textract measurement) still to come.                                                          |
-| `@fc/web`       | Sign-in → cases → six typed dropzones → live pipeline → review with correction grid → certificate verify. The demo case settles in-browser. What-if panel and provenance crop not yet built.                                                                                                   |
+| `@fc/eval`      | Seeded corpus over four admission archetypes, six fault operators, lawful controls, a degradation profile, the threshold sweep, the two-profile `eval:assert` gate. A real Textract measurement is still to come.                                                          |
+| `@fc/web`       | One interface, two editions. Cases → typed uploads → confirm what was read (browser edition) → live pipeline → review with correction grid → letter → certificate. What-if panel, document preview with the source marked, test lab, rules page and certificate checker. |
 
-`pnpm verify` is green: 10 packages typecheck, lint clean, 0 dependency violations, 140 tests
+`pnpm verify` is green: every package typechecks, lint clean, 0 dependency errors, 184 tests
 passing. `pnpm cdk:synth` is green across six stacks with no unreviewed `cdk-nag` findings.
 `pnpm eval:assert` is green.
 
