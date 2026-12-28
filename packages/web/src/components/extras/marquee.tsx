@@ -68,12 +68,12 @@ export function RegulatoryMarquee() {
       <span>·</span>
       <span className="flex items-center gap-2">
         <span className="size-1.5 rounded-full bg-brand" />
-        Zero Discretion: Deterministic 7-step waterfall settlement engine
+        Seven steps, in the order the policy sets. The same papers always give the same answer
       </span>
       <span>·</span>
       <span className="flex items-center gap-2">
         <span className="size-1.5 rounded-full bg-defended" />
-        Cryptographic KMS Hash Pinning: Invariant holds on every rupee
+        Every rupee of the difference lands in one of three groups: fair, disputed or undecided
       </span>
     </Marquee>
   );

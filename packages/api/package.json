@@ -17,6 +17,7 @@
     "@fc/engine": "workspace:*",
     "@fc/fixtures": "workspace:*",
     "@fc/normalise": "workspace:*",
+    "@fc/pipeline": "workspace:*",
     "@fc/rulepack": "workspace:*",
     "@hono/node-server": "^1.14.0",
     "better-auth": "^1.3.0",

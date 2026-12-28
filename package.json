@@ -26,6 +26,7 @@
     "eval:doc": "pnpm --filter @fc/eval exec tsx src/cli.ts doc",
     "web:dev": "pnpm --filter @fc/web dev",
     "web:build": "pnpm --filter @fc/web build",
+    "web:build:demo": "pnpm --filter @fc/web build:demo",
     "api:dev": "pnpm --filter @fc/api dev",
     "dev": "pnpm --parallel --filter @fc/api --filter @fc/web dev",
     "cdk": "pnpm --filter @fc/infra exec cdk",

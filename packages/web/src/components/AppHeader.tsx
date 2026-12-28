@@ -3,8 +3,8 @@ import { cn } from '../lib/utils';
 
 /**
  * The bar at the top of every screen: what you are looking at on the left,
- * what you can do about it on the right. Sticky, one line tall, and quiet —
- * it is a label, not a landing.
+ * what you can do about it on the right. Sticky, one line tall where there is
+ * room for it, and quiet — it is a label, not a landing.
  */
 export function AppHeader({
   title,
@@ -26,17 +26,17 @@ export function AppHeader({
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-x-2.5 gap-y-1.5 max-sm:flex-wrap">
         <div className="min-w-0">
           <h1 className="truncate text-[14.5px] font-semibold leading-tight tracking-[-0.03em] text-text">
             {title}
           </h1>
-          {subtitle && <p className="truncate text-[11.5px] leading-tight text-text-3">{subtitle}</p>}
+          {subtitle && <p className="text-[11.5px] leading-tight text-text-3 sm:truncate">{subtitle}</p>}
         </div>
-        {chips && <div className="flex shrink-0 flex-wrap items-center gap-1.5">{chips}</div>}
+        {chips && <div className="flex flex-wrap items-center gap-1.5">{chips}</div>}
       </div>
 
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-1.5">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
     </header>
   );
 }

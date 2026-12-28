@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { IN_BROWSER } from './edition';
 
 /**
  * Hash routing, so the static bundle works from any path with no rewrite
@@ -6,43 +7,48 @@ import { useEffect, useState } from 'react';
  * for a deep link. A handful of screens do not need a router library.
  *
  * Route table:
- *   #/                      landing
- *   #/cases                 the case list
- *   #/cases/<id>/<tab>      one case: pipeline | review | verify
+ *   #/demo                  the sample claim, settled in the browser
+ *   #/demo/letter           the letter that claim would send
+ *   #/how                   how it works
  *   #/new                   claim pack intake
- *   #/demo                  the worked example, settled in the browser
+ *   #/cases                 the case list
+ *   #/cases/<id>/<tab>      one case: confirm | pipeline | review | letter | verify
+ *   #/lab                   the test lab
+ *   #/rules                 every clause the engine can cite
+ *   #/check                 check a certificate someone sent you
  *
- * Nothing here is gated. There is no account to create and no session to
- * wait on: every screen renders for whoever opens the link.
+ * The front door, `#/`, differs by edition. The server edition opens on how it
+ * works; the browser edition opens on the sample claim, because whoever
+ * follows that link has a minute and no papers to upload.
  */
+export const CASE_TABS = ['confirm', 'pipeline', 'review', 'letter', 'verify'] as const;
+export type CaseTab = (typeof CASE_TABS)[number];
+
+const PAGES = ['how', 'cases', 'new', 'lab', 'rules', 'check'] as const;
+
 export type Route =
-  | { name: 'landing' }
-  | { name: 'cases' }
-  | { name: 'new' }
+  | { name: (typeof PAGES)[number] }
   | { name: 'demo' }
-  | { name: 'case'; caseId: string; tab: 'pipeline' | 'review' | 'verify' };
+  | { name: 'demo-letter' }
+  | { name: 'case'; caseId: string; tab: CaseTab };
+
+const FRONT: Route = IN_BROWSER ? { name: 'demo' } : { name: 'how' };
 
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  if (parts[0] === 'cases' && parts[1]) {
-    const tab = parts[2] === 'review' || parts[2] === 'verify' ? parts[2] : 'pipeline';
-    return { name: 'case', caseId: parts[1], tab };
+  const [page, id, tab] = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (page === 'cases' && id) {
+    return { name: 'case', caseId: id, tab: CASE_TABS.find((t) => t === tab) ?? 'pipeline' };
   }
-  if (parts[0] === 'cases') return { name: 'cases' };
-  if (parts[0] === 'new') return { name: 'new' };
-  if (parts[0] === 'demo') return { name: 'demo' };
+  if (page === 'demo') return { name: id === 'letter' ? 'demo-letter' : 'demo' };
+  const known = PAGES.find((p) => p === page);
   // Root, and anything unrecognised, is the front door.
-  return { name: 'landing' };
+  return known ? { name: known } : FRONT;
 }
 
 export function href(route: Route): string {
-  switch (route.name) {
-    case 'landing': return '#/';
-    case 'cases': return '#/cases';
-    case 'new': return '#/new';
-    case 'demo': return '#/demo';
-    case 'case': return `#/cases/${route.caseId}/${route.tab}`;
-  }
+  if (route.name === 'case') return `#/cases/${route.caseId}/${route.tab}`;
+  if (route.name === FRONT.name) return '#/';
+  return route.name === 'demo-letter' ? '#/demo/letter' : `#/${route.name}`;
 }
 
 export function navigate(route: Route): void {

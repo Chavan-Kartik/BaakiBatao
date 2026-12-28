@@ -16,8 +16,10 @@ import type {
   Rulepack,
 } from '@fc/contracts';
 import { unsafePaise } from '@fc/contracts';
-import { matchDeductionSheet, reconstruct } from '@fc/engine';
-import { AS_OF, buildInput } from '@fc/fixtures';
+import { matchDeductionSheet, normaliseDescription, reconstruct } from '@fc/engine';
+import { AS_OF, sampleClaim, samplePack } from '@fc/fixtures';
+import { buildLexicon, createNormaliser } from '@fc/normalise';
+import { copayOn, engineInput, readStructured, redactPack, sha256Of } from '@fc/pipeline';
 import { loadRulepackV1 } from '@fc/rulepack';
 
 export interface LedgerRow {
@@ -31,6 +33,8 @@ export interface LedgerRow {
   readonly insurerPaid: Paise | null;
   /** What the insurer withheld on this line, as a positive magnitude. */
   readonly insurerCut: Paise;
+  /** The deduction-sheet row this line was matched to, for showing it on the page. */
+  readonly sheetRow: number | null;
   readonly findings: readonly Finding[];
   /** Positive magnitudes, for display against a column header that carries the sign. */
   readonly disputed: Paise;
@@ -92,10 +96,23 @@ export function buildCaseView(
   ).byLine;
   const normalised = new Map(input.normalisedLines.map((n) => [n.lineRef, n]));
 
+  const sheetTaken = new Set<number>();
   const rows: LedgerRow[] = input.billTable.rows.map((row, index) => {
     const findings = byLine.get(row.lineRef) ?? [];
     const theirs = insurer.get(row.lineRef);
     const norm = normalised.get(row.lineRef);
+    // The match reports amounts, not which row they came from. Taking the first
+    // unused row with the same name and figures walks the sheet the way it did.
+    const sheetRow = theirs
+      ? input.deductionTable.rows.findIndex(
+          (r, i) =>
+            !sheetTaken.has(i) &&
+            (r.amountPaid ?? 0) === theirs.paid &&
+            Math.abs(r.amountClaimed - row.amountClaimed) <= rulepack.rounding.matchTolerancePaise &&
+            normaliseDescription(r.rawDescription) === normaliseDescription(row.rawDescription),
+        )
+      : -1;
+    if (sheetRow >= 0) sheetTaken.add(sheetRow);
     return {
       index,
       lineRef: row.lineRef,
@@ -105,6 +122,7 @@ export function buildCaseView(
       claimed: row.amountClaimed,
       insurerPaid: theirs?.paid ?? null,
       insurerCut: theirs?.deducted ?? unsafePaise(0),
+      sheetRow: sheetRow >= 0 ? sheetRow : null,
       findings,
       disputed: sumWhere(findings, 'INCORRECTLY_APPLIED'),
       defended: sumWhere(findings, 'CORRECTLY_APPLIED'),
@@ -116,14 +134,8 @@ export function buildCaseView(
   const disputedGross = unsafePaise(Math.abs(byBucket.INCORRECTLY_APPLIED));
   const copayPercent = input.policy.copayPercent;
 
-  /**
-   * Restoring an unlawful deduction also restores the lawful co-pay that would
-   * have applied to it. Asking for the gross figure would overstate the claim,
-   * and an insurer would be right to refuse it — so the headline number is net.
-   */
-  const copayOnRestored = unsafePaise(
-    copayPercent === null ? 0 : Math.round((disputedGross * copayPercent) / 100),
-  );
+  // The headline number is net: an insurer would be right to refuse the gross.
+  const copayOnRestored = copayOn(disputedGross, copayPercent);
 
   return {
     input,
@@ -144,10 +156,31 @@ export function buildCaseView(
   };
 }
 
-/** The reference claim, settled here in the browser. */
+/** The claim the site opens on. It carries the worked example's amounts. */
+export const OPENING_SAMPLE = 'overcut';
+
+/**
+ * That claim, settled here in the browser: the same extraction, redaction,
+ * normalisation and engine an uploaded pack goes through, without the storage.
+ */
 export function buildDemoCaseView(): CaseView {
   const rulepack = loadRulepackV1();
-  const input = buildInput();
+  const docs = samplePack(sampleClaim(OPENING_SAMPLE)).map((f) => {
+    const bytes = new TextEncoder().encode(f.body);
+    const { kind, filename, contentType } = f;
+    return { doc: { kind, filename, contentType, byteLength: bytes.length, sha256: sha256Of(bytes), key: kind }, bytes };
+  });
+  const pack = readStructured(docs);
+  const { billTable, deductionTable, wordingText } = redactPack(pack);
+  const extracted = {
+    billTable,
+    deductionTable,
+    wordingText,
+    policy: pack.policy,
+    admission: pack.admission,
+    actualPaid: pack.actualPaid ?? unsafePaise(0),
+  };
+  const input = engineInput('case-sample', extracted, rulepack, createNormaliser(buildLexicon(rulepack)));
   return buildCaseView(input, reconstruct({ input, rulepack, now: AS_OF }), rulepack);
 }
 

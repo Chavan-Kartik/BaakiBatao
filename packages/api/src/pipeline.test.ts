@@ -6,7 +6,8 @@ import { buildDemoPack } from '@fc/fixtures';
 import { buildLexicon, createNormaliser } from '@fc/normalise';
 import { loadRulepackV1 } from '@fc/rulepack';
 import { createServer } from './server';
-import { resultHash } from './pipeline/certificate';
+import { engineInput, readStructured, resultHash, sha256Of } from '@fc/pipeline';
+import { reconstruct } from '@fc/engine';
 
 /**
  * The slice, end to end, through the HTTP surface: sign up, create a case,
@@ -113,6 +114,17 @@ describe('the case API', () => {
     const cert = (await (await req(`/api/cases/${created.caseId}/certificate`)).json()) as { resultHash: string; signature: null };
     expect(cert.signature).toBeNull();
     expect(cert.resultHash).toBe(resultHash(done.reconstruction as never));
+
+    // The browser edition is held to this same figure, so the two agree.
+    const rulepack = loadRulepackV1();
+    const read = readStructured(
+      buildDemoPack().map((p) => ({
+        doc: { kind: p.kind, filename: p.filename, contentType: p.contentType, byteLength: p.body.length, sha256: sha256Of(p.body), key: p.kind },
+        bytes: new TextEncoder().encode(p.body),
+      })),
+    );
+    const input = engineInput(created.caseId, { ...read, actualPaid: read.actualPaid! }, rulepack, createNormaliser(buildLexicon(rulepack)));
+    expect(cert.resultHash).toBe(resultHash(reconstruct({ input, rulepack, now: '2026-09-18T00:00:00.000Z' })));
 
     const verify = (await (await req(`/api/cases/${created.caseId}/verify`)).json()) as { match: boolean };
     expect(verify.match).toBe(true);

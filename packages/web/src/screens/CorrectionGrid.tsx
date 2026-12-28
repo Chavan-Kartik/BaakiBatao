@@ -1,18 +1,28 @@
 import type { ExtractedTable, LineRef, SubmitCorrectionsRequest } from '@fc/contracts';
 import { PenLine } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { NumberInput, TextInput } from '../components/fields';
+import { PaperPanel } from '../components/PaperPanel';
 import { Chip, ErrorNote, Panel, PillButton } from '../components/primitives';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
+import type { Entry } from '../lib/amounts';
 import { api, ApiError } from '../lib/api';
 import { inr } from '../lib/format';
+import { casePaper } from '../lib/paper';
 import { navigate } from '../lib/router';
 import { cn } from '../lib/utils';
+
+interface Edit {
+  readonly rawDescription?: string;
+  readonly amountClaimed?: Entry;
+}
 
 /**
  * Editable cells for the rows a human has to settle: a description the
  * lexicon could not place, or a bill that does not add up to its printed
  * total. Submitting resumes the pipeline from normalisation; nothing is
  * adjudicated on the edited rows until the engine has re-run over them.
+ *
+ * The bill itself sits beside the grid, because the paper is what settles it.
  */
 export function CorrectionGrid({
   caseId,
@@ -28,26 +38,32 @@ export function CorrectionGrid({
   flagged: ReadonlySet<LineRef>;
   reason: string;
 }) {
-  const [edits, setEdits] = useState<Record<string, { rawDescription?: string; amountClaimed?: string }>>({});
+  const [edits, setEdits] = useState<Readonly<Record<string, Edit>>>({});
+  const [focused, setFocused] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const paper = useMemo(() => casePaper(caseId, { billTable: bill, deductionTable: bill }), [caseId, bill]);
 
-  const changed = Object.entries(edits).filter(
-    ([, e]) => e.rawDescription !== undefined || e.amountClaimed !== undefined,
-  );
+  const edit = (ref: LineRef, change: Edit) => setEdits((all) => ({ ...all, [ref]: { ...all[ref], ...change } }));
+
+  const rows: SubmitCorrectionsRequest['rows'] = [];
+  let invalid = false;
+  let sum = 0;
+  for (const row of bill.rows) {
+    const { rawDescription, amountClaimed } = edits[row.lineRef] ?? {};
+    if (rawDescription?.trim() && rawDescription.trim() !== row.rawDescription) {
+      rows.push({ lineRef: row.lineRef, field: 'rawDescription', value: rawDescription.trim() });
+    }
+    if (amountClaimed === 'invalid') invalid = true;
+    // An emptied box means "as it was read", which is what its placeholder shows.
+    const amount = typeof amountClaimed === 'number' ? amountClaimed : row.amountClaimed;
+    if (amount !== row.amountClaimed) rows.push({ lineRef: row.lineRef, field: 'amountClaimed', value: String(amount) });
+    sum += amount;
+  }
+  const changed = new Set(rows.map((r) => r.lineRef)).size;
+  const off = bill.printedTotal === null ? 0 : sum - bill.printedTotal;
 
   async function submit() {
-    const rows: SubmitCorrectionsRequest['rows'] = [];
-    for (const [lineRef, e] of changed) {
-      if (e.rawDescription !== undefined)
-        rows.push({ lineRef: lineRef as LineRef, field: 'rawDescription', value: e.rawDescription });
-      if (e.amountClaimed !== undefined)
-        rows.push({
-          lineRef: lineRef as LineRef,
-          field: 'amountClaimed',
-          value: String(Math.round(Number(e.amountClaimed) * 100)),
-        });
-    }
     setBusy(true);
     setError(null);
     try {
@@ -59,7 +75,7 @@ export function CorrectionGrid({
     }
   }
 
-  return (
+  const grid = (
     <Panel
       title={
         <span className="flex items-center gap-1.5">
@@ -67,81 +83,100 @@ export function CorrectionGrid({
           Your turn
         </span>
       }
-      subtitle={`Paused because ${reason}.`}
       action={
         <PillButton
-          variant={changed.length > 0 ? 'brand' : 'outline'}
+          variant={changed > 0 ? 'brand' : 'outline'}
           size="sm"
-          disabled={busy || changed.length === 0}
+          disabled={busy || invalid || changed === 0}
           onClick={submit}
         >
-          {busy ? 'Resuming…' : changed.length === 0 ? 'No edits yet' : `Apply ${changed.length} and re-run`}
+          {busy
+            ? 'Resuming…'
+            : changed === 0
+              ? 'No edits yet'
+              : off !== 0
+                ? 'Continue even so'
+                : `Apply ${changed} and re-run`}
         </PillButton>
       }
       className="border-unresolved/30"
     >
+      <p className="px-3.5 pt-3 text-[12.5px] leading-relaxed text-text-2">Paused because {reason}.</p>
+
+      {bill.printedTotal !== null && (
+        <p
+          role="status"
+          className={cn(
+            'mx-3.5 mt-2.5 rounded-lg px-3 py-2 text-[12.5px]',
+            off === 0 ? 'bg-brand-soft text-brand' : 'bg-unresolved-soft text-unresolved',
+          )}
+        >
+          Lines add up to {inr(sum)}. The bill prints {inr(bill.printedTotal)}.{' '}
+          <span className="font-semibold">
+            {off === 0 ? 'They agree.' : `${inr(Math.abs(off))} ${off < 0 ? 'missing' : 'too much'}.`}
+          </span>
+        </p>
+      )}
       {error && <ErrorNote className="m-3">{error}</ErrorNote>}
 
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-full">Line as we read it</TableHead>
-            <TableHead className="w-[38%]">What it should say</TableHead>
-            <TableHead className="text-right">Amount (₹)</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {bill.rows.map((row) => {
-            const e = edits[row.lineRef] ?? {};
-            const hot = flagged.has(row.lineRef);
-            return (
-              <TableRow key={row.lineRef} className={cn(hot && 'bg-unresolved-soft/60')}>
-                <TableCell className="whitespace-normal py-2 align-middle">
-                  <div className="text-[12.5px] text-text">{row.rawDescription}</div>
-                  {hot && (
-                    <Chip tone="unresolved" className="mt-1">
-                      Needs a category
-                    </Chip>
-                  )}
-                </TableCell>
-                <TableCell className="py-2 align-middle">
-                  <input
-                    value={e.rawDescription ?? ''}
-                    placeholder="e.g. Room rent"
-                    onChange={(ev) =>
-                      setEdits((s) => ({
-                        ...s,
-                        [row.lineRef]: { ...s[row.lineRef], rawDescription: ev.target.value || undefined },
-                      }))
-                    }
-                    className="h-8 w-full rounded-lg border border-border bg-canvas px-2.5 text-[12.5px] outline-none transition-colors focus:border-brand focus:bg-surface"
-                  />
-                </TableCell>
-                <TableCell className="py-2 text-right align-middle">
-                  <input
-                    value={e.amountClaimed ?? ''}
-                    placeholder={inr(row.amountClaimed).replace('₹', '')}
-                    inputMode="decimal"
-                    onChange={(ev) =>
-                      setEdits((s) => ({
-                        ...s,
-                        [row.lineRef]: { ...s[row.lineRef], amountClaimed: ev.target.value || undefined },
-                      }))
-                    }
-                    className="h-8 w-28 rounded-lg border border-border bg-canvas px-2.5 text-right text-[12.5px] tabular-nums outline-none transition-colors focus:border-brand focus:bg-surface"
-                  />
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+      <ul className="mt-3 divide-y divide-border border-t border-border">
+        {bill.rows.map((row, i) => {
+          const hot = flagged.has(row.lineRef);
+          const e = edits[row.lineRef] ?? {};
+          return (
+            <li
+              key={row.lineRef}
+              onFocus={() => setFocused(i)}
+              className={cn(
+                'grid grid-cols-[minmax(0,1fr)_132px] items-center gap-x-2.5 gap-y-1.5 px-3.5 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_140px]',
+                hot && 'bg-unresolved-soft/60',
+                focused === i && 'bg-selected',
+              )}
+            >
+              <div className="col-span-2 text-[12.5px] text-text sm:col-span-1">
+                {row.rawDescription}
+                {hot && (
+                  <Chip tone="unresolved" className="ml-2">
+                    Needs a category
+                  </Chip>
+                )}
+              </div>
+              <TextInput
+                aria-label={`What "${row.rawDescription}" should say`}
+                value={e.rawDescription ?? ''}
+                placeholder={hot ? 'e.g. Toiletries' : 'Rename'}
+                onChange={(ev) => edit(row.lineRef, { rawDescription: ev.target.value })}
+              />
+              <NumberInput
+                aria-label={`Amount for "${row.rawDescription}"`}
+                unit="rupees"
+                value={e.amountClaimed ?? null}
+                placeholder={inr(row.amountClaimed).replace('₹', '')}
+                onChange={(amountClaimed) => edit(row.lineRef, { amountClaimed })}
+              />
+            </li>
+          );
+        })}
+      </ul>
 
-      <p className="border-t border-border px-4 py-3 text-[11.5px] leading-relaxed text-text-3">
-        Edits are recorded on the row as human corrections, so the provenance survives into the
-        certificate. "Room rent", "ICU charges", "Laboratory" and "Administrative charges" are all
-        spellings the lexicon already knows.
+      <p className="border-t border-border px-3.5 py-3 text-[11.5px] leading-relaxed text-text-3">
+        Type only what is wrong. Names it knows include Room rent, ICU charges, Laboratory, Pharmacy, Toiletries and
+        Administrative charges. Each edit is recorded as made by hand.
       </p>
     </Panel>
+  );
+
+  if (!paper) return grid;
+  return (
+    <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(340px,1fr)]">
+      {grid}
+      <PaperPanel
+        source={paper}
+        billRow={focused}
+        sheetRow={null}
+        kinds={['ITEMISED_BILL']}
+        startOpen={bill.printedTotal !== null && flagged.size === 0}
+      />
+    </div>
   );
 }

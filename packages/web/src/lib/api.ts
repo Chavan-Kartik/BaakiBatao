@@ -2,28 +2,15 @@ import type {
   CaseEvent,
   CaseSummary,
   Certificate,
-  CreateCaseRequest,
   CreateCaseResponse,
-  DocumentKind,
   GetCaseResponse,
-  SubmitCorrectionsRequest,
   VerifyResult,
 } from '@fc/contracts';
+import { ApiError, type Api } from './api-contract';
+import { IN_BROWSER } from './edition';
+import { localApi } from './local/api';
 
-/**
- * The case API client. Thin on purpose: the contracts package owns every
- * request and response shape, and the server validates them with the same
- * zod schemas, so a drift is a type error on one side and a 400 on the other.
- */
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'ApiError';
-  }
-}
+export { ApiError };
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -43,16 +30,16 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-export const api = {
+/** Thin on purpose: the server validates with the same zod schemas, so a drift is a type error here and a 400 there. */
+const httpApi: Api = {
   listCases: () => call<CaseSummary[]>('/cases'),
 
-  getCase: (caseId: string) => call<GetCaseResponse>(`/cases/${caseId}`),
+  getCase: (caseId) => call<GetCaseResponse>(`/cases/${caseId}`),
 
-  createCase: (body: CreateCaseRequest) =>
-    call<CreateCaseResponse>('/cases', { method: 'POST', body: JSON.stringify(body) }),
+  createCase: (body) => call<CreateCaseResponse>('/cases', { method: 'POST', body: JSON.stringify(body) }),
 
   /** Works for a presigned S3 POST target or a local PUT target alike. */
-  async upload(target: CreateCaseResponse['uploads'][number], file: Blob): Promise<void> {
+  async upload(target, file) {
     // A local target is one of this API's own routes. It is fetched by path,
     // same-origin, so the session cookie travels with it whatever host the API
     // process printed into the URL; a presigned S3 target is used verbatim.
@@ -63,17 +50,17 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, `upload of ${target.kind} failed`);
   },
 
-  submit: (caseId: string) => call<{ status: string }>(`/cases/${caseId}/submit`, { method: 'POST' }),
+  submit: (caseId) => call<{ status: string }>(`/cases/${caseId}/submit`, { method: 'POST' }),
 
-  corrections: (caseId: string, body: SubmitCorrectionsRequest) =>
+  corrections: (caseId, body) =>
     call<{ status: string }>(`/cases/${caseId}/corrections`, { method: 'POST', body: JSON.stringify(body) }),
 
-  certificate: (caseId: string) => call<Certificate>(`/cases/${caseId}/certificate`),
+  certificate: (caseId) => call<Certificate>(`/cases/${caseId}/certificate`),
 
-  verify: (caseId: string) => call<VerifyResult>(`/cases/${caseId}/verify`),
+  verify: (caseId) => call<VerifyResult>(`/cases/${caseId}/verify`),
 
-  /** Server-sent events until the case reaches a terminal status. */
-  events(caseId: string, onEvent: (e: CaseEvent) => void, onStatus: (status: string) => void): () => void {
+  /** Server-sent events. */
+  events(caseId, onEvent, onStatus) {
     const source = new EventSource(`/api/cases/${caseId}/events`, { withCredentials: true });
     const handler = (e: MessageEvent<string>) => onEvent(JSON.parse(e.data) as CaseEvent);
     for (const kind of EVENT_KINDS) source.addEventListener(kind, handler as EventListener);
@@ -85,6 +72,8 @@ export const api = {
     return () => source.close();
   },
 };
+
+export const api: Api = IN_BROWSER ? localApi : httpApi;
 
 const EVENT_KINDS: readonly CaseEvent['kind'][] = [
   'PackUploaded', 'PackValidated', 'DocumentClassified', 'PageExtracted', 'Redacted',
@@ -98,12 +87,3 @@ function presignedForm(fields: Record<string, string>, file: Blob): FormData {
   form.append('file', file);
   return form;
 }
-
-export const DOCUMENT_LABEL: Record<DocumentKind, string> = {
-  ITEMISED_BILL: 'Itemised hospital bill',
-  DEDUCTION_SHEET: 'Deduction sheet',
-  SETTLEMENT_LETTER: 'Settlement letter',
-  POLICY_SCHEDULE: 'Policy schedule',
-  POLICY_WORDING: 'Policy wording',
-  ENDORSEMENT: 'Endorsement / rider',
-};

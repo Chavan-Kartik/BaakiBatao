@@ -3,6 +3,8 @@ packages:
 
 allowBuilds:
   esbuild: true
+  # Its only script prints a request for donations.
+  tesseract.js: false
 
 onlyBuiltDependencies:
   - esbuild

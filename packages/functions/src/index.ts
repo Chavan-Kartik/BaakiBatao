@@ -37,7 +37,7 @@ export { dynamoAuthAdapter } from './store/auth-adapter';
 export { readLearnedAliases, learnAlias } from './store/lexicon';
 export { sfnRunner } from './api/runner';
 export { parseBlocks, money, moneyLike } from './pipeline/parse-tables';
-export type { ParsedDocument } from './pipeline/parse-tables';
+export type { ParsedDocument } from '@fc/pipeline';
 export { applyEntities } from './pipeline/redact';
 export { decode as decodeFailure } from './pipeline/fail-with-reason';
 export { containsDigitClaim } from './pipeline/write-prose';

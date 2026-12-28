@@ -1,18 +1,25 @@
-import type { GetCaseResponse, LineRef } from '@fc/contracts';
-import { loadRulepackV1 } from '@fc/rulepack';
-import { ArrowRight, FileDown, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import type { LineRef } from '@fc/contracts';
+import { reconstruct } from '@fc/engine';
+import { AS_OF } from '@fc/fixtures';
+import { ArrowRight, Mail, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { AppHeader } from '../components/AppHeader';
 import { BillTable, type LineFilter } from '../components/BillTable';
 import { CaseSummary } from '../components/CaseSummary';
 import { FindingPanel } from '../components/FindingPanel';
+import { PaperPanel } from '../components/PaperPanel';
+import { SampleIntro } from '../components/SampleIntro';
 import { StepsRail } from '../components/StepsRail';
-import { Chip, ErrorNote, Fingerprint, Page, PillButton, PillLink } from '../components/primitives';
+import { WhatIfPanel } from '../components/WhatIfPanel';
+import { Chip, ErrorNote, Page, PillLink } from '../components/primitives';
 import { Skeleton } from '../components/ui/skeleton';
-import { api } from '../lib/api';
 import { buildCaseView, buildDemoCaseView, type CaseView } from '../lib/case';
 import { STATUS_LABEL } from '../lib/labels';
-import { href } from '../lib/router';
+import { casePaper, samplePaper, type PaperSource } from '../lib/paper';
+import { href, type Route } from '../lib/router';
+import { useCase } from '../lib/use-case';
+import { useIsDesktop } from '../lib/use-media-query';
+import { sameTerms, termsOf, withTerms } from '../lib/what-if';
 import { CorrectionGrid } from './CorrectionGrid';
 
 /**
@@ -21,95 +28,147 @@ import { CorrectionGrid } from './CorrectionGrid';
  * is not something a reader should have to navigate.
  */
 function Workspace({
-  view,
+  view: actual,
+  title = 'Case review',
   subtitle,
   origin,
   correction,
+  intro,
+  letter,
+  paper,
 }: {
   view: CaseView;
+  title?: string;
   subtitle?: string;
-  origin?: string;
+  origin?: React.ReactNode;
   correction?: React.ReactNode;
+  /** Sits above the figures. */
+  intro?: React.ReactNode;
+  /** Where "Draft reconsideration" goes. */
+  letter: Route;
+  /** The documents themselves, where this edition can show them. */
+  paper?: PaperSource;
 }) {
+  const baseline = useMemo(() => termsOf(actual.input), [actual]);
+  const [terms, setTerms] = useState(baseline);
+  const { view, tookMs } = useMemo(() => {
+    if (sameTerms(terms, baseline)) return { view: actual, tookMs: 0 };
+    const started = performance.now();
+    const input = withTerms(actual.input, terms);
+    const result = reconstruct({ input, rulepack: actual.rulepack, now: AS_OF });
+    return { view: buildCaseView(input, result, actual.rulepack), tookMs: performance.now() - started };
+  }, [actual, baseline, terms]);
+  const imagined = view !== actual;
+
   const [selectedIndex, setSelectedIndex] = useState(() => {
-    const firstDisputed = view.rows.findIndex((r) => r.disputed > 0);
+    const firstDisputed = actual.rows.findIndex((r) => r.disputed > 0);
     return firstDisputed >= 0 ? firstDisputed : 0;
   });
   const [filter, setFilter] = useState<LineFilter>('all');
   const held = view.result.reconciliation.invariantHeld;
 
+  // Side by side, the reasoning is already in view. Stacked, it sits below the
+  // bill, so choosing a line has to take the reader there.
+  const isDesktop = useIsDesktop();
+  const reasoning = useRef<HTMLDivElement>(null);
+  const select = (index: number) => {
+    setSelectedIndex(index);
+    if (isDesktop) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    reasoning.current?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  };
+
   return (
     <>
       <AppHeader
-        title="Case review"
+        title={title}
         subtitle={subtitle}
         chips={
           <>
-            {origin && <Chip tone="brand">{origin}</Chip>}
+            {origin}
+            {imagined && <Chip tone="unresolved">Changed terms</Chip>}
             <Chip tone={held ? 'neutral' : 'disputed'}>
               {held ? <ShieldCheck className="size-3" /> : <TriangleAlert className="size-3" />}
               {held ? 'Every rupee accounted for' : 'Ledger does not balance'}
             </Chip>
-            <Chip tone="quiet">Rulepack {view.result.pins.rulepackVersion}</Chip>
           </>
         }
         actions={
-          <>
-            <Fingerprint value={view.result.caseId} label="Case" />
-            <PillButton variant="ink" size="sm">
-              <FileDown />
+          // The letter is about the claim as it is, so it is not offered while the terms are imagined.
+          !imagined && (
+            <PillLink href={href(letter)} size="sm">
+              <Mail />
               Draft reconsideration
-            </PillButton>
-          </>
+            </PillLink>
+          )
         }
       />
 
       <Page wide className="space-y-3">
+        {intro}
+
         <CaseSummary view={view} />
 
         {correction}
 
-        <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.8fr)]">
-          <div className="flex min-w-0 flex-col gap-3">
+        <WhatIfPanel
+          actual={actual}
+          shown={view}
+          terms={terms}
+          baseline={baseline}
+          tookMs={tookMs}
+          onChange={setTerms}
+        />
+
+        <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.8fr)]">
+          <div className="flex min-w-0 flex-col gap-3 max-lg:contents">
             <BillTable
               view={view}
               selectedIndex={selectedIndex}
               filter={filter}
-              onSelect={setSelectedIndex}
+              onSelect={select}
               onFilter={setFilter}
             />
-            <StepsRail view={view} />
+            <div className="max-lg:order-last">
+              <StepsRail view={view} />
+            </div>
           </div>
 
-          <FindingPanel view={view} selectedIndex={selectedIndex} />
+          <div ref={reasoning} className="min-w-0 scroll-mt-[68px] space-y-3">
+            <FindingPanel view={view} selectedIndex={selectedIndex} />
+            {paper && (
+              <PaperPanel
+                source={paper}
+                billRow={selectedIndex >= 0 ? selectedIndex : null}
+                sheetRow={view.rows[selectedIndex]?.sheetRow ?? null}
+              />
+            )}
+          </div>
         </div>
       </Page>
     </>
   );
 }
 
-/** The reference claim, settled in this browser by the module the API runs. */
+/** The sample claim, settled in this browser by the module the API runs. */
 export function DemoReview() {
   const view = useMemo(() => buildDemoCaseView(), []);
   return (
     <Workspace
       view={view}
-      origin="Settled in your browser"
-      subtitle="The worked example — no upload, no server, no account"
+      title="Sample claim"
+      subtitle="Settled in your browser when this page opened"
+      origin={<Chip tone="unresolved">Made-up data</Chip>}
+      intro={<SampleIntro view={view} />}
+      letter={{ name: 'demo-letter' }}
+      paper={samplePaper}
     />
   );
 }
 
 export function CaseReview({ caseId }: { caseId: string }) {
-  const [data, setData] = useState<GetCaseResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const rulepack = useMemo(() => loadRulepackV1(), []);
-
-  useEffect(() => {
-    setData(null);
-    setError(null);
-    api.getCase(caseId).then(setData).catch((e: Error) => setError(e.message));
-  }, [caseId]);
+  const { data, view, error } = useCase(caseId);
+  const paper = useMemo(() => (view ? casePaper(caseId, view.input) : undefined), [caseId, view]);
 
   if (error) {
     return (
@@ -129,7 +188,7 @@ export function CaseReview({ caseId }: { caseId: string }) {
       <>
         <AppHeader
           title="Correction needed"
-          subtitle="The pipeline is paused until these rows are right"
+          subtitle="Paused until these rows are right"
           chips={<Chip tone="unresolved">Paused</Chip>}
         />
         <Page wide>
@@ -138,14 +197,14 @@ export function CaseReview({ caseId }: { caseId: string }) {
             taskToken={data.correctionTaskToken}
             bill={data.extractedBill}
             flagged={new Set<LineRef>()}
-            reason="the line items do not sum to the printed bill total"
+            reason="the lines do not add up to the total printed on the bill"
           />
         </Page>
       </>
     );
   }
 
-  if (!data.input || !data.reconstruction) {
+  if (!view) {
     const status = (STATUS_LABEL[data.status] ?? data.status).toLowerCase();
     return (
       <>
@@ -159,8 +218,11 @@ export function CaseReview({ caseId }: { caseId: string }) {
               Nothing is adjudicated until the pack has been read, checksummed and normalised. A wrong
               number stated confidently is worse than no number.
             </p>
-            <PillLink href={href({ name: 'case', caseId, tab: 'pipeline' })} className="mt-5">
-              Watch the pipeline
+            <PillLink
+              href={href({ name: 'case', caseId, tab: data.status === 'AWAITING_UPLOAD' ? 'confirm' : 'pipeline' })}
+              className="mt-5"
+            >
+              See where this case is
               <ArrowRight />
             </PillLink>
           </div>
@@ -169,9 +231,8 @@ export function CaseReview({ caseId }: { caseId: string }) {
     );
   }
 
-  const view = buildCaseView(data.input, data.reconstruction, rulepack);
   const unresolved = new Set<LineRef>(
-    data.input.normalisedLines.filter((l) => l.categoryId === null).map((l) => l.lineRef),
+    view.input.normalisedLines.filter((l) => l.categoryId === null).map((l) => l.lineRef),
   );
   const correction =
     unresolved.size > 0 && data.correctionTaskToken && data.extractedBill ? (
@@ -184,7 +245,14 @@ export function CaseReview({ caseId }: { caseId: string }) {
       />
     ) : undefined;
 
-  return <Workspace key={caseId} view={view} correction={correction} />;
+  return (
+    <Workspace
+      view={view}
+      correction={correction}
+      letter={{ name: 'case', caseId, tab: 'letter' }}
+      paper={paper}
+    />
+  );
 }
 
 function ReviewSkeleton() {

@@ -27,6 +27,7 @@
     "@fc/engine": "workspace:*",
     "@fc/eval": "workspace:*",
     "@fc/normalise": "workspace:*",
+    "@fc/pipeline": "workspace:*",
     "@fc/rulepack": "workspace:*",
     "better-auth": "^1.7.5",
     "hono": "^4.7.0",

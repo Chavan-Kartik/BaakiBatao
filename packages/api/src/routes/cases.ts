@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type {
@@ -9,12 +8,8 @@ import type {
   VerifyResult,
 } from '@fc/contracts';
 import { CreateCaseRequest, DocumentKind as DocumentKindSchema, SubmitCorrectionsRequest } from '@fc/contracts';
-import { matchDeductionSheet, normaliseDescription, reconstruct } from '@fc/engine';
+import { applyCorrections, randomId, replay, sha256Of, type CaseRecord, type PipelineDeps, type PipelineRunner } from '@fc/pipeline';
 import type { Auth, Session } from '../auth';
-import { resultHash } from '../pipeline/certificate';
-import type { PipelineDeps } from '../pipeline/run';
-import type { PipelineRunner } from '../pipeline/runner';
-import type { CaseRecord } from '../store/case-store';
 
 type Vars = { Variables: { session: Session } };
 
@@ -96,7 +91,7 @@ export function caseRoutes(
       kinds.add(d.kind);
     }
 
-    const caseId = `case-${randomUUID()}`;
+    const caseId = `case-${randomId()}`;
     const now = deps.now();
     await deps.store.create({
       caseId,
@@ -136,7 +131,7 @@ export function caseRoutes(
     if (bytes.byteLength === 0) return c.json({ error: 'empty upload' }, 400);
     if (bytes.byteLength > 25 * 1024 * 1024) return c.json({ error: 'document exceeds 25 MB' }, 413);
 
-    const sha256 = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const sha256 = sha256Of(bytes);
     const key = `raw/${kind.data}`;
     await deps.documents.put(record.caseId, key, bytes);
     await deps.store.update(record.caseId, (r) => ({
@@ -250,57 +245,14 @@ export function caseRoutes(
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'invalid request' }, 400);
     if (parsed.data.taskToken !== record.correctionTaskToken) return c.json({ error: 'stale task token' }, 409);
 
-    // The bill and the sheet are joined on description and amount, so an edit
-    // to a bill line is applied to the sheet row it was matched to as well —
-    // otherwise correcting a misread description would unpair the line from
-    // the insurer's cut and move that cut into the residual.
-    const extracted = record.extracted;
-    const matched = matchDeductionSheet(
-      extracted.billTable,
-      extracted.deductionTable,
-      deps.rulepack.rounding.matchTolerancePaise,
-    ).byLine;
-    const sheetRenames = new Map<string, { rawDescription?: string; amountClaimed?: number }>();
-
-    const rows = extracted.billTable.rows.map((row) => {
-      let out = row;
-      for (const edit of parsed.data.rows) {
-        if (edit.lineRef !== row.lineRef) continue;
-        if (edit.field === 'rawDescription') out = { ...out, rawDescription: edit.value };
-        if (edit.field === 'amountClaimed') out = { ...out, amountClaimed: Math.round(Number(edit.value)) as typeof row.amountClaimed };
-        out = { ...out, provenance: { ...out.provenance, corrected: true } };
-      }
-      if (out !== row && matched.has(row.lineRef)) {
-        sheetRenames.set(`${normaliseDescription(row.rawDescription)}|${row.amountClaimed}`, {
-          rawDescription: out.rawDescription,
-          amountClaimed: out.amountClaimed,
-        });
-      }
-      return out;
-    });
-
-    const sheetRows = extracted.deductionTable.rows.map((row) => {
-      const rename = sheetRenames.get(`${normaliseDescription(row.rawDescription)}|${row.amountClaimed}`);
-      if (!rename) return row;
-      sheetRenames.delete(`${normaliseDescription(row.rawDescription)}|${row.amountClaimed}`);
-      return {
-        ...row,
-        rawDescription: rename.rawDescription ?? row.rawDescription,
-        amountClaimed: (rename.amountClaimed ?? row.amountClaimed) as typeof row.amountClaimed,
-        provenance: { ...row.provenance, corrected: true },
-      };
-    });
+    const extracted = applyCorrections(record.extracted, parsed.data.rows, deps.rulepack.rounding.matchTolerancePaise);
 
     await deps.store.update(record.caseId, (r) => ({
       ...r,
       // The status moves before the resume is launched, so a client that
       // polls straight after the 202 never reads the previous run as current.
       status: 'NORMALISING',
-      extracted: {
-        ...extracted,
-        billTable: { ...extracted.billTable, rows, printedTotal: null },
-        deductionTable: { ...extracted.deductionTable, rows: sheetRows },
-      },
+      extracted,
       correctionTaskToken: null,
       events: [
         ...r.events,
@@ -328,14 +280,8 @@ export function caseRoutes(
     if (record.input.pins.rulepackHash !== deps.rulepack.hash) {
       return c.json({ error: `certificate pins rulepack ${record.input.pins.rulepackHash}; this server runs ${deps.rulepack.hash}` }, 409);
     }
-    const started = performance.now();
-    const again = reconstruct({ input: record.input, rulepack: deps.rulepack, now: deps.now() });
-    const recomputedHash = resultHash(again);
     const result: VerifyResult = {
-      match: recomputedHash === record.certificate.resultHash,
-      storedHash: record.certificate.resultHash,
-      recomputedHash,
-      recomputedInMs: Math.round((performance.now() - started) * 100) / 100,
+      ...replay(record.input, record.certificate, deps.rulepack, deps.now()),
       signatureValid: deps.verifySignature ? await deps.verifySignature(record.certificate) : null,
     };
     return c.json(result);
