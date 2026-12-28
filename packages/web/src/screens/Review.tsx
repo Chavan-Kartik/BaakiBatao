@@ -1,7 +1,7 @@
 import type { GetCaseResponse, LineRef } from '@fc/contracts';
 import { loadRulepackV1 } from '@fc/rulepack';
 import { ArrowRight, FileDown, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from '../components/AppHeader';
 import { BillTable, type LineFilter } from '../components/BillTable';
 import { CaseSummary } from '../components/CaseSummary';
@@ -13,6 +13,7 @@ import { api } from '../lib/api';
 import { buildCaseView, buildDemoCaseView, type CaseView } from '../lib/case';
 import { STATUS_LABEL } from '../lib/labels';
 import { href } from '../lib/router';
+import { useIsDesktop } from '../lib/use-media-query';
 import { CorrectionGrid } from './CorrectionGrid';
 
 /**
@@ -20,16 +21,22 @@ import { CorrectionGrid } from './CorrectionGrid';
  * for whichever line is selected. Three surfaces on one screen — an argument
  * is not something a reader should have to navigate.
  */
-function Workspace({
+export function Workspace({
   view,
   subtitle,
   origin,
   correction,
+  intro,
+  demo = false,
 }: {
   view: CaseView;
   subtitle?: string;
   origin?: string;
   correction?: React.ReactNode;
+  /** Sits above the figures. */
+  intro?: React.ReactNode;
+  /** The static demo: no case actions, because there is no server to take them. */
+  demo?: boolean;
 }) {
   const [selectedIndex, setSelectedIndex] = useState(() => {
     const firstDisputed = view.rows.findIndex((r) => r.disputed > 0);
@@ -38,11 +45,24 @@ function Workspace({
   const [filter, setFilter] = useState<LineFilter>('all');
   const held = view.result.reconciliation.invariantHeld;
 
+  // Side by side, the reasoning is already in view. Stacked, it sits below the
+  // bill, so choosing a line has to take the reader there.
+  const isDesktop = useIsDesktop();
+  const reasoning = useRef<HTMLDivElement>(null);
+  const select = (index: number) => {
+    setSelectedIndex(index);
+    if (isDesktop) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    reasoning.current?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  };
+
   return (
     <>
       <AppHeader
         title="Case review"
         subtitle={subtitle}
+        // With no sidebar beside it, the bar lines up with the centred column below.
+        className={demo ? 'sm:px-[max(24px,calc(50%-676px))]' : undefined}
         chips={
           <>
             {origin && <Chip tone="brand">{origin}</Chip>}
@@ -54,34 +74,42 @@ function Workspace({
           </>
         }
         actions={
-          <>
-            <Fingerprint value={view.result.caseId} label="Case" />
-            <PillButton variant="ink" size="sm">
-              <FileDown />
-              Draft reconsideration
-            </PillButton>
-          </>
+          demo ? undefined : (
+            <>
+              <Fingerprint value={view.result.caseId} label="Case" />
+              <PillButton variant="ink" size="sm">
+                <FileDown />
+                Draft reconsideration
+              </PillButton>
+            </>
+          )
         }
       />
 
       <Page wide className="space-y-3">
+        {intro}
+
         <CaseSummary view={view} />
 
         {correction}
 
-        <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.8fr)]">
-          <div className="flex min-w-0 flex-col gap-3">
+        <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.8fr)]">
+          <div className="flex min-w-0 flex-col gap-3 max-lg:contents">
             <BillTable
               view={view}
               selectedIndex={selectedIndex}
               filter={filter}
-              onSelect={setSelectedIndex}
+              onSelect={select}
               onFilter={setFilter}
             />
-            <StepsRail view={view} />
+            <div className="max-lg:order-last">
+              <StepsRail view={view} />
+            </div>
           </div>
 
-          <FindingPanel view={view} selectedIndex={selectedIndex} />
+          <div ref={reasoning} className="min-w-0 scroll-mt-[68px]">
+            <FindingPanel view={view} selectedIndex={selectedIndex} />
+          </div>
         </div>
       </Page>
     </>

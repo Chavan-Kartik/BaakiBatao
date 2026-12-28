@@ -22,3 +22,6 @@ export function useMediaQuery(query: string): boolean {
 
 /** Tailwind's `lg` breakpoint, where the workspace goes side-by-side. */
 export const useIsDesktop = () => useMediaQuery('(min-width: 1024px)');
+
+/** Below Tailwind's `sm` breakpoint, where a five-column table does not fit. */
+export const useIsPhone = () => useMediaQuery('(max-width: 639px)');

@@ -3,6 +3,7 @@ import { Layers } from 'lucide-react';
 import type { CaseView, LedgerRow } from '../lib/case';
 import { inr } from '../lib/format';
 import { CATEGORY_LABEL } from '../lib/labels';
+import { useIsPhone } from '../lib/use-media-query';
 import { cn } from '../lib/utils';
 import { CategoryIcon } from './CategoryIcon';
 import { Badge, FilterChip, Money, Panel } from './primitives';
@@ -29,6 +30,9 @@ export function BillTable({
   onSelect: (index: number) => void;
   onFilter: (filter: LineFilter) => void;
 }) {
+  // A phone keeps the two columns the reader came for; the charged and paid
+  // amounts move under the description instead of off the edge of the screen.
+  const compact = useIsPhone();
   const disputedCount = view.rows.filter((r) => r.disputed > 0).length;
   const lawfulCount = view.rows.filter((r) => r.defended > 0 && r.disputed === 0).length;
   const unresolvedCount = view.rows.filter((r) => r.findings.some((f) => f.bucket === 'UNRESOLVED')).length;
@@ -82,8 +86,8 @@ export function BillTable({
         <TableHeader className="sticky top-0 z-10 bg-surface">
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-full">Line</TableHead>
-            <TableHead className="text-right">Charged</TableHead>
-            <TableHead className="text-right">Paid</TableHead>
+            {!compact && <TableHead className="text-right">Charged</TableHead>}
+            {!compact && <TableHead className="text-right">Paid</TableHead>}
             <TableHead className="text-right">Withheld</TableHead>
             <TableHead>Verdict</TableHead>
           </TableRow>
@@ -93,6 +97,7 @@ export function BillTable({
             <LineRow
               key={row.index}
               row={row}
+              compact={compact}
               selected={selectedIndex === row.index}
               onSelect={() => onSelect(row.index)}
             />
@@ -100,7 +105,7 @@ export function BillTable({
 
           {rows.length === 0 && (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={5} className="py-10 text-center text-[12.5px] text-text-3">
+              <TableCell colSpan={compact ? 3 : 5} className="py-10 text-center text-[12.5px] text-text-3">
                 No lines fall in this filter.
               </TableCell>
             </TableRow>
@@ -113,7 +118,7 @@ export function BillTable({
               selectedIndex === -1 && 'bg-selected',
             )}
           >
-            <TableCell colSpan={4} className="whitespace-normal py-3">
+            <TableCell colSpan={compact ? 2 : 4} className="whitespace-normal py-3">
               <div className="flex items-center gap-2.5">
                 <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-surface text-text-2">
                   <Layers className="size-3.5" strokeWidth={1.75} />
@@ -140,7 +145,17 @@ export function BillTable({
   );
 }
 
-function LineRow({ row, selected, onSelect }: { row: LedgerRow; selected: boolean; onSelect: () => void }) {
+function LineRow({
+  row,
+  compact,
+  selected,
+  onSelect,
+}: {
+  row: LedgerRow;
+  compact: boolean;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const buckets = [...new Set(row.findings.map((f) => f.bucket))];
   const tone = row.disputed > 0 ? 'disputed' : row.category === null ? 'unresolved' : 'default';
   const cutShare = row.claimed > 0 ? Math.min(1, row.insurerCut / row.claimed) : 0;
@@ -174,21 +189,31 @@ function LineRow({ row, selected, onSelect }: { row: LedgerRow; selected: boolea
                 (CATEGORY_LABEL[row.category] ?? row.category)
               )}
             </div>
+            {compact && (
+              <div data-numeric className="mt-0.5 text-[11px] text-text-2">
+                {inr(row.claimed)} charged
+                {row.insurerPaid !== null && `, ${inr(row.insurerPaid)} paid`}
+              </div>
+            )}
           </div>
         </div>
       </TableCell>
 
-      <TableCell className="py-2.5 text-right align-top">
-        <Money value={inr(row.claimed)} className="text-[12.5px]" />
-      </TableCell>
+      {!compact && (
+        <>
+          <TableCell className="py-2.5 text-right align-top">
+            <Money value={inr(row.claimed)} className="text-[12.5px]" />
+          </TableCell>
 
-      <TableCell className="py-2.5 text-right align-top">
-        <Money
-          value={row.insurerPaid === null ? '—' : inr(row.insurerPaid)}
-          tone="muted"
-          className="text-[12.5px]"
-        />
-      </TableCell>
+          <TableCell className="py-2.5 text-right align-top">
+            <Money
+              value={row.insurerPaid === null ? '—' : inr(row.insurerPaid)}
+              tone="muted"
+              className="text-[12.5px]"
+            />
+          </TableCell>
+        </>
+      )}
 
       <TableCell className="py-2.5 text-right align-top">
         <Money

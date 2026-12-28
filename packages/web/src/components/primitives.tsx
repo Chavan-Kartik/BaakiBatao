@@ -264,7 +264,7 @@ export function Panel({
   return (
     <section className={cn('flex min-h-0 flex-col overflow-hidden', CARD, className)}>
       {(title || action) && (
-        <header className="flex min-h-[44px] shrink-0 items-center justify-between gap-3 border-b border-border px-3.5 py-2">
+        <header className="flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border px-3.5 py-2">
           <div className="min-w-0">
             <div className="truncate text-[12.5px] font-semibold tracking-[-0.02em] text-text">{title}</div>
             {subtitle && <div className="truncate text-[11px] text-text-3">{subtitle}</div>}
