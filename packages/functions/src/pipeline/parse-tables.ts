@@ -1,6 +1,6 @@
 import type { Block } from '@aws-sdk/client-textract';
-import type { BBox, DocId, DocumentKind, ExtractedRow, ExtractedTable, LineRef, Paise, QueryAnswer } from '@fc/contracts';
-import { PipelineFailure } from '@fc/api';
+import type { BBox, DocId, DocumentKind, ExtractedTable, QueryAnswer } from '@fc/contracts';
+import { PipelineFailure, tableFromGrids, type Cell, type PageGrid, type ParsedDocument } from '@fc/pipeline';
 import { required } from '../shared/config';
 import { getJson, putJson } from '../store/documents';
 import { rethrowCoded } from '../store/io';
@@ -20,19 +20,6 @@ import { rethrowCoded } from '../store/io';
  * The output stays in the raw bucket: it is text read off the document and
  * has not yet crossed the redaction gate.
  */
-export interface ParsedDocument {
-  readonly kind: DocumentKind;
-  readonly docId: DocId;
-  /** Present for the bill and the deduction sheet. */
-  readonly table: ExtractedTable | null;
-  readonly answers: Readonly<Record<string, QueryAnswer>>;
-  /** Every LINE block's text, in reading order — the wording, and the redaction gate's input. */
-  readonly text: string;
-  readonly pages: number;
-  /** Mean OCR confidence over the cells that became rows, 0–100. */
-  readonly meanConfidence: number;
-}
-
 interface ParseInput {
   readonly caseId: string;
   readonly doc: { readonly kind: DocumentKind; readonly key: string; readonly contentType: string };
@@ -52,9 +39,9 @@ export const handler = async (event: ParseInput): Promise<{ parsedKey: string }>
   }
 };
 
-/* --------------------------------------------------------------- the parse */
+export { money, moneyLike } from '@fc/pipeline';
 
-const TABLE_KINDS: ReadonlySet<DocumentKind> = new Set(['ITEMISED_BILL', 'DEDUCTION_SHEET']);
+/* --------------------------------------------------------------- the parse */
 
 export function parseBlocks(blocks: readonly Block[], kind: DocumentKind, docId: DocId): ParsedDocument {
   const byId = new Map<string, Block>();
@@ -67,7 +54,7 @@ export function parseBlocks(blocks: readonly Block[], kind: DocumentKind, docId:
 
   let table: ExtractedTable | null = null;
   let meanConfidence = 0;
-  if (TABLE_KINDS.has(kind)) {
+  if (kind === 'ITEMISED_BILL' || kind === 'DEDUCTION_SHEET') {
     const parsed = parseTables(blocks, byId, kind, docId);
     if (!parsed) {
       throw new PipelineFailure(
@@ -130,29 +117,14 @@ function parseQueries(blocks: readonly Block[], byId: Map<string, Block>): Recor
   return out;
 }
 
-interface Cell {
-  readonly text: string;
-  readonly confidence: number;
-  readonly bbox: BBox;
-}
-
-/**
- * Rows of every TABLE on the document, concatenated in page order. Column
- * roles are inferred per table from what the cells contain rather than from
- * headers, because a hospital's header row says "Particulars", "Description",
- * "Item" or nothing at all.
- */
+/** The cells of every TABLE on the document, in page order; what they mean is `tableFromGrids`' business. */
 function parseTables(
   blocks: readonly Block[],
   byId: Map<string, Block>,
   kind: DocumentKind,
   docId: DocId,
 ): { table: ExtractedTable; meanConfidence: number } | null {
-  const rows: ExtractedRow[] = [];
-  const confidences: number[] = [];
-  let printedTotal: Paise | null = null;
-  let found = false;
-
+  const grids: PageGrid[] = [];
   for (const t of blocks) {
     if (t.BlockType !== 'TABLE') continue;
     const grid = new Map<number, Map<number, Cell>>();
@@ -162,158 +134,7 @@ function parseTables(
       row.set(cell.ColumnIndex, { text: cellText(cell, byId), confidence: cell.Confidence ?? 0, bbox: bbox(cell) });
       grid.set(cell.RowIndex, row);
     }
-    if (grid.size === 0) continue;
-
-    const columns = columnRoles(grid);
-    if (columns.amount === null || columns.description === null) continue;
-    found = true;
-    const page = t.Page ?? 1;
-
-    for (const [rowIndex, cells] of [...grid.entries()].sort((a, b) => a[0] - b[0])) {
-      const description = cells.get(columns.description)?.text ?? '';
-      const amountCell = cells.get(columns.amount);
-      const amount = amountCell ? money(amountCell.text) : null;
-      if (amount === null) continue; // a header, a blank, a sub-heading
-      if (/\b(grand\s+)?total\b|net\s+(amount|payable)|amount\s+payable/i.test(description) || description.length === 0) {
-        if (/total|net|payable/i.test(description)) printedTotal = amount;
-        continue;
-      }
-      const paidCell = columns.paid !== null ? cells.get(columns.paid) : undefined;
-      const paid = paidCell ? money(paidCell.text) : null;
-      const qtyCell = columns.quantity !== null ? cells.get(columns.quantity) : undefined;
-      const qty = qtyCell ? integer(qtyCell.text) : null;
-      const reasonCell = columns.reason !== null ? cells.get(columns.reason) : undefined;
-
-      confidences.push(amountCell!.confidence);
-      rows.push({
-        lineRef: `${docId}:${page}:${rowIndex}` as LineRef,
-        rawDescription: description,
-        quantity: qty,
-        amountClaimed: amount,
-        amountPaid: kind === 'DEDUCTION_SHEET' ? paid : null,
-        insurerReasonCode: reasonCell?.text || null,
-        provenance: {
-          docId,
-          bbox: amountCell!.bbox,
-          textractConfidence: Math.min(100, Math.max(0, amountCell!.confidence)),
-          corrected: false,
-        },
-      });
-    }
+    if (grid.size > 0) grids.push({ page: t.Page ?? 1, grid });
   }
-
-  if (!found) return null;
-  const meanConfidence = confidences.length ? confidences.reduce((a, b) => a + b, 0) / confidences.length : 0;
-  return { table: { docId, rows, printedTotal }, meanConfidence };
-}
-
-interface ColumnRoles {
-  description: number | null;
-  amount: number | null;
-  paid: number | null;
-  quantity: number | null;
-  reason: number | null;
-}
-
-const HEADER_ROLES: ReadonlyArray<[keyof ColumnRoles, RegExp]> = [
-  ['paid', /\b(paid|approved|allowed|allowable|payable|settled|admissible)\b/i],
-  ['amount', /\b(claimed|claim|billed|bill|charges?|charged|amount|amt|rate|total|rs|inr)\b|₹/i],
-  ['quantity', /^(qty|quantity|nos?\.?|units?|days?)$/i],
-  ['reason', /\b(reason|remarks?|code|deduction|deducted)\b/i],
-  ['description', /\b(particulars?|description|items?|services?|head|details?)\b/i],
-];
-
-/**
- * Which column is which. The header row decides when there is one — a
- * hospital's header says "Particulars", "Qty", "Amount (Rs.)" — and what the
- * cells contain decides otherwise: the amount is a money column (the paid
- * figure on a deduction sheet is the rightmost, with the claimed one to its
- * left), the description the widest text column, the quantity a column of
- * small integers.
- */
-function columnRoles(grid: Map<number, Map<number, Cell>>): ColumnRoles {
-  const columnIds = new Set<number>();
-  for (const row of grid.values()) for (const c of row.keys()) columnIds.add(c);
-  const stats = [...columnIds].sort((a, b) => a - b).map((col) => {
-    let money = 0;
-    let ints = 0;
-    let texts = 0;
-    let textLength = 0;
-    for (const row of grid.values()) {
-      const cell = row.get(col);
-      if (!cell || cell.text.length === 0) continue;
-      if (/^\d{1,2}$/.test(cell.text)) ints++;
-      else if (moneyLike(cell.text)) money++;
-      else {
-        texts++;
-        textLength += cell.text.length;
-      }
-    }
-    return { col, money, ints, texts, textLength };
-  });
-
-  const roles: ColumnRoles = { description: null, amount: null, paid: null, quantity: null, reason: null };
-
-  // The header row: the first row with no money in it.
-  const header = [...grid.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .find(([, cells]) => ![...cells.values()].some((c) => moneyLike(c.text) && !/^\d{1,2}$/.test(c.text)));
-  if (header) {
-    const amountCols: number[] = [];
-    for (const [col, cell] of header[1]) {
-      for (const [role, pattern] of HEADER_ROLES) {
-        if (!pattern.test(cell.text)) continue;
-        if (role === 'amount') amountCols.push(col);
-        else if (roles[role] === null) roles[role] = col;
-        break;
-      }
-    }
-    // Several amount-ish headers ("Claimed", "Deducted"): the leftmost is the claim.
-    if (amountCols.length > 0) roles.amount = amountCols[0]!;
-  }
-
-  const taken = new Set(Object.values(roles).filter((c): c is number => c !== null));
-  const moneyCols = stats.filter((s) => s.money >= 2 && s.money >= s.texts && !taken.has(s.col)).map((s) => s.col);
-  const textCols = stats.filter((s) => s.texts >= 2 && s.money < s.texts && !taken.has(s.col));
-
-  if (roles.description === null) roles.description = textCols.sort((a, b) => b.textLength - a.textLength)[0]?.col ?? null;
-  if (roles.amount === null && roles.paid === null) {
-    roles.amount = moneyCols[0] ?? null;
-    roles.paid = moneyCols.length >= 2 ? moneyCols[moneyCols.length - 1]! : null;
-  } else if (roles.amount === null) {
-    roles.amount = moneyCols.find((c) => c !== roles.paid) ?? roles.paid;
-  } else if (roles.paid === null) {
-    roles.paid = moneyCols.find((c) => c > roles.amount!) ?? null;
-  }
-  if (roles.quantity === null) {
-    roles.quantity =
-      stats.find((s) => s.ints >= 2 && s.money === 0 && ![roles.description, roles.amount, roles.paid].includes(s.col))?.col ?? null;
-  }
-  if (roles.reason === null && roles.description !== null) {
-    roles.reason = textCols.find((s) => s.col > roles.description!)?.col ?? null;
-  }
-  return roles;
-}
-
-const MONEY = /^\(?[-−]?\s*(?:₹|rs\.?|inr)?\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?\s*\)?$|^\(?[-−]?\s*(?:₹|rs\.?|inr)?\s*\d+(?:\.\d{1,2})?\s*\)?$/i;
-
-export function moneyLike(text: string): boolean {
-  return MONEY.test(text.trim());
-}
-
-/** "1,23,456.50" → 12345650 paise. Parentheses and a leading minus read as negative. */
-export function money(text: string): Paise | null {
-  const t = text.trim();
-  if (!moneyLike(t)) return null;
-  const negative = /^\(.*\)$/.test(t) || /^[-−]/.test(t);
-  // Drop the currency prefix first, or the dot in "Rs." survives into the number.
-  const digits = t.replace(/^\(?[-−]?\s*(?:₹|rs\.?|inr)?/i, '').replace(/[^\d.]/g, '');
-  if (digits.length === 0) return null;
-  const value = Math.round(Number(digits) * 100);
-  if (!Number.isFinite(value)) return null;
-  return (negative ? -value : value) as Paise;
-}
-
-function integer(text: string): number | null {
-  return /^\d{1,3}$/.test(text.trim()) ? Number(text.trim()) : null;
+  return tableFromGrids(grids, kind, docId);
 }

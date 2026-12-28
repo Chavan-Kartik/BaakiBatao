@@ -1,5 +1,5 @@
 import type { CreateCaseResponse } from '@fc/contracts';
-import type { CaseRecord } from '../store/case-store';
+import type { CaseRecord } from './types';
 import { resumeAfterCorrection, runPipeline, type PipelineDeps } from './run';
 
 /**

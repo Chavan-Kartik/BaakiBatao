@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
 import type { Certificate, Reconstruction, Sha256 } from '@fc/contracts';
+import { sha256Of } from './hash';
 
 /**
  * Canonical JSON: keys sorted at every level, no whitespace, so the same
@@ -25,7 +25,7 @@ function sortKeys(value: unknown): unknown {
 
 export function resultHash(reconstruction: Reconstruction): Sha256 {
   const { computedAt: _computedAt, ...rest } = reconstruction;
-  return `sha256:${createHash('sha256').update(canonicalise(rest), 'utf8').digest('hex')}`;
+  return sha256Of(canonicalise(rest));
 }
 
 /**

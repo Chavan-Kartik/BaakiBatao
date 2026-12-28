@@ -35,6 +35,29 @@ module.exports = {
       },
     },
     {
+      name: 'pipeline-runs-in-a-browser',
+      comment:
+        'packages/pipeline runs in Node, in Lambda and in the browser. No AWS SDK, no Node ' +
+        'built-ins: storage, signing and the clock are injected.',
+      severity: 'error',
+      from: { path: '^packages/pipeline', pathNot: '\\.test\\.ts$' },
+      to: { path: 'node_modules/(@aws-sdk|aws-sdk)', dependencyTypesNot: ['type-only'] },
+    },
+    {
+      name: 'pipeline-no-node-builtins',
+      comment: 'Same reason.',
+      severity: 'error',
+      from: { path: '^packages/pipeline', pathNot: '\\.test\\.ts$' },
+      to: { dependencyTypes: ['core'] },
+    },
+    {
+      name: 'pipeline-below-its-hosts',
+      comment: 'The API, the Lambdas and the web app host the pipeline. It must not know them.',
+      severity: 'error',
+      from: { path: '^packages/pipeline' },
+      to: { path: '^packages/(api|functions|web|infra|eval)' },
+    },
+    {
       name: 'contracts-depends-on-nothing',
       comment: 'contracts is the seam every other package builds against. It must stay dependency-free.',
       severity: 'error',

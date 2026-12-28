@@ -2,12 +2,10 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { buildLexicon, createNormaliser } from '@fc/normalise';
+import { localRunner, structuredExtractor, textractExtractor, type PipelineDeps, type PipelineRunner } from '@fc/pipeline';
 import { loadRulepackV1 } from '@fc/rulepack';
 import { createAuth, migrateAuth, type Auth } from './auth';
 import { loadEnv, type Env } from './env';
-import { structuredExtractor, textractExtractor } from './pipeline/extract';
-import type { PipelineDeps } from './pipeline/run';
-import { localRunner, type PipelineRunner } from './pipeline/runner';
 import { caseRoutes, type CaseRouteOptions } from './routes/cases';
 import { FsCaseStore, FsDocumentStorage } from './store/case-store';
 

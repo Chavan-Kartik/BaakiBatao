@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto';
 import type {
   CaseEvent,
   CaseStatus,
@@ -14,17 +13,19 @@ import { ENGINE_VERSION, reconstruct } from '@fc/engine';
 import type { Normaliser } from '@fc/normalise';
 import { canonicalise, issueCertificate } from './certificate';
 import { ExtractionError, type Extractor } from './extract';
+import { randomId, sha256Of } from './hash';
 import { redactPack } from './redact';
-import type { CaseRecord, CaseStore, DocumentStorage, ExtractedState } from '../store/case-store';
+import type { CaseRecord, CaseStore, DocumentStorage, ExtractedState } from './types';
 
 /**
  * The pipeline, state by state (IMPLEMENTATION.md §11), run in-process.
  *
  * On AWS each stage is a Lambda and the sequencing is a Step Functions
  * definition; here the sequencing is this file and the stages are the same
- * functions the Lambdas will wrap. The event log is identical either way —
- * `CaseEvent` is the contract — so the UI's pipeline view does not know which
- * runner produced it.
+ * functions the Lambdas wrap. Two places run this file: the local API, over a
+ * filesystem, and the browser, over IndexedDB. The event log is identical in
+ * all three — `CaseEvent` is the contract — so the UI's pipeline view does not
+ * know which runner produced it.
  *
  * Two stages pause on AWS with a task token: Textract completion and human
  * correction. The first has no local equivalent (structured input needs no
@@ -44,6 +45,8 @@ export interface PipelineDeps {
    * reports `signatureValid: null`; on AWS this is a KMS `Verify` call.
    */
   readonly verifySignature?: (certificate: Certificate) => Promise<boolean | null>;
+  /** Signs the result hash, where the deployment holds a key. Absent means `signature: null`. */
+  readonly sign?: (certificate: Certificate) => Promise<Certificate['signature']>;
 }
 
 export class PipelineFailure extends Error {
@@ -147,7 +150,7 @@ async function stageChecksum(
   const tolerance = deps.rulepack.rounding.matchTolerancePaise;
   if (Math.abs(summed - printed) <= tolerance) return 'OK';
 
-  const token = randomUUID();
+  const token = randomId();
   await emit(deps, caseId, 'ChecksumFailed', { printedTotal: printed, summedRows: summed, difference: summed - printed });
   await deps.store.update(caseId, (r) => ({ ...r, status: 'AWAITING_CORRECTION', correctionTaskToken: token }));
   return 'PAUSED';
@@ -159,9 +162,8 @@ async function stageNormaliseAndReconstruct(
   extracted: ExtractedState,
 ): Promise<void> {
   await transition(deps, caseId, 'NORMALISING');
-  const normalisedLines: NormalisedLine[] = extracted.billTable.rows.map((row) =>
-    deps.normaliser.normalise(row.lineRef, row.rawDescription),
-  );
+  const input = engineInput(caseId, extracted, deps.rulepack, deps.normaliser);
+  const { normalisedLines } = input;
   const tiers: Record<string, number> = {};
   for (const l of normalisedLines) tiers[l.tier] = (tiers[l.tier] ?? 0) + 1;
   await emit(deps, caseId, 'Normalised', {
@@ -171,24 +173,6 @@ async function stageNormaliseAndReconstruct(
   });
 
   await transition(deps, caseId, 'RECONSTRUCTING');
-  const input: ReconstructInput = {
-    caseId: caseId as ReconstructInput['caseId'],
-    pins: {
-      engineVersion: ENGINE_VERSION,
-      rulepackVersion: deps.rulepack.version,
-      rulepackHash: deps.rulepack.hash,
-      lexiconVersion: deps.normaliser.lexiconVersion,
-      extractionHash: extractionHash(extracted),
-      stepOrder: deps.rulepack.steps.map((s) => s.id),
-    },
-    policy: extracted.policy,
-    admission: extracted.admission,
-    billTable: extracted.billTable,
-    deductionTable: extracted.deductionTable,
-    normalisedLines,
-    actualPaid: extracted.actualPaid,
-  };
-
   let reconstruction: Reconstruction;
   try {
     reconstruction = reconstruct({ input, rulepack: deps.rulepack, now: deps.now() });
@@ -215,8 +199,9 @@ async function stageNormaliseAndReconstruct(
   // A completed case stays correctable: a line the normaliser could not place
   // is fixed in the grid and the case re-runs from normalisation under a fresh
   // token, re-issuing its certificate. Same path as the checksum pause.
-  const certificate = issueCertificate(reconstruction, deps.now());
-  await deps.store.update(caseId, (r) => ({ ...r, certificate, status: 'COMPLETE', correctionTaskToken: randomUUID() }));
+  const unsigned = issueCertificate(reconstruction, deps.now());
+  const certificate = deps.sign ? { ...unsigned, signature: await deps.sign(unsigned) } : unsigned;
+  await deps.store.update(caseId, (r) => ({ ...r, certificate, status: 'COMPLETE', correctionTaskToken: randomId() }));
   await emit(deps, caseId, 'CertificateIssued', {
     resultHash: certificate.resultHash,
     signed: certificate.signature !== null,
@@ -251,8 +236,37 @@ async function fail(deps: PipelineDeps, caseId: string, e: unknown): Promise<voi
   }
 }
 
+/** What the engine is given: the extracted pack, its lines categorised, and the versions pinned. */
+export function engineInput(
+  caseId: string,
+  extracted: ExtractedState,
+  rulepack: Rulepack,
+  normaliser: Normaliser,
+): ReconstructInput {
+  const normalisedLines: NormalisedLine[] = extracted.billTable.rows.map((row) =>
+    normaliser.normalise(row.lineRef, row.rawDescription),
+  );
+  return {
+    caseId: caseId as ReconstructInput['caseId'],
+    pins: {
+      engineVersion: ENGINE_VERSION,
+      rulepackVersion: rulepack.version,
+      rulepackHash: rulepack.hash,
+      lexiconVersion: normaliser.lexiconVersion,
+      extractionHash: extractionHash(extracted),
+      stepOrder: rulepack.steps.map((s) => s.id),
+    },
+    policy: extracted.policy,
+    admission: extracted.admission,
+    billTable: extracted.billTable,
+    deductionTable: extracted.deductionTable,
+    normalisedLines,
+    actualPaid: extracted.actualPaid,
+  };
+}
+
 /** Content-addresses what the engine was given, so the certificate pins it. */
 export function extractionHash(e: ExtractedState): ReconstructInput['pins']['extractionHash'] {
   const canonical = canonicalise([e.billTable, e.deductionTable, e.policy, e.admission, e.actualPaid]);
-  return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`;
+  return sha256Of(canonical);
 }

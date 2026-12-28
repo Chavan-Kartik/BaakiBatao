@@ -9,16 +9,7 @@ export { createAuth, migrateAuth } from './auth';
 export type { Auth, Session, AuthOverrides } from './auth';
 export { loadEnv, readCognito } from './env';
 export type { Env, CognitoConfig } from './env';
-export { runPipeline, resumeAfterCorrection, PipelineFailure, extractionHash } from './pipeline/run';
-export type { PipelineDeps } from './pipeline/run';
-export { localRunner } from './pipeline/runner';
-export type { PipelineRunner } from './pipeline/runner';
-export { structuredExtractor, textractExtractor, ExtractionError } from './pipeline/extract';
-export type { Extractor, ExtractedPack } from './pipeline/extract';
-export { redactPack, PII_FORMAT_PATTERNS } from './pipeline/redact';
-export type { RedactionResult } from './pipeline/redact';
-export { canonicalise, resultHash, issueCertificate } from './pipeline/certificate';
-export { StructuredBill, StructuredSheet, StructuredSchedule, StructuredWording, STRUCTURED_CONTENT_TYPE } from './pipeline/structured';
+/** The pipeline itself lives in `@fc/pipeline`, shared with the Lambdas and the browser. */
+export * from '@fc/pipeline';
 export { FsCaseStore, FsDocumentStorage } from './store/case-store';
-export type { CaseStore, DocumentStorage, CaseRecord, StoredDocument, ExtractedState } from './store/case-store';
 export type { CaseRouteOptions } from './routes/cases';
