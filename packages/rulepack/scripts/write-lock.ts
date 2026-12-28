@@ -5,6 +5,9 @@
  * keys stripped, so reformatting or re-wording a comment does not invalidate
  * every certificate ever issued.
  *
+ * `generatedAt` moves only when the hash does. CI regenerates this file and
+ * fails on any difference, so a fresh timestamp on every run could never pass.
+ *
  *   pnpm --filter @fc/rulepack lock
  */
 import { createHash } from 'node:crypto';
@@ -49,7 +52,7 @@ writeFileSync(
       _comment: existing['_comment'],
       version: 'v1',
       hash,
-      generatedAt: new Date().toISOString(),
+      generatedAt: existing['hash'] === hash ? existing['generatedAt'] : new Date().toISOString(),
     },
     null,
     2,
