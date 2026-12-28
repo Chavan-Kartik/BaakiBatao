@@ -1,9 +1,8 @@
 import React, { useRef, useState } from 'react';
 import type { DocumentKind } from '@fc/contracts';
-import { DOCUMENT_LABEL } from '@/lib/api';
+import { DOCUMENT_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
-import { CheckCircle2, FileJson, FileText, FileUp, ShieldCheck, Trash2 } from 'lucide-react';
-import { ProgressBar } from './progress-bar';
+import { FileJson, FileText, FileUp, ShieldCheck, Trash2 } from 'lucide-react';
 
 export interface FileSlot {
   file: File;
@@ -15,15 +14,8 @@ interface UploadCardProps {
   hint: string;
   slot: FileSlot | null;
   required: boolean;
-  state: 'pending' | 'done' | null;
   disabled: boolean;
   onFile: (f: File | null) => void;
-  /**
-   * Byte-level progress for this upload, when we have it. `undefined` renders
-   * an indeterminate bar — we would rather show "working" than a percentage
-   * we cannot actually observe.
-   */
-  progress?: number;
 }
 
 export function FileUploadCard({
@@ -31,10 +23,8 @@ export function FileUploadCard({
   hint,
   slot,
   required,
-  state,
   disabled,
   onFile,
-  progress,
 }: UploadCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -79,21 +69,17 @@ export function FileUploadCard({
             <p className="mt-1 text-[11px] leading-snug text-text-3">{hint}</p>
           </div>
 
-          {state === 'done' ? (
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand text-white">
-              <CheckCircle2 className="size-3.5" />
-            </span>
-          ) : slot ? (
+          {slot && (
             <button
               type="button"
               onClick={() => onFile(null)}
               disabled={disabled}
               className="text-text-3 transition-colors hover:text-disputed disabled:opacity-40 p-1"
-              aria-label="Remove uploaded file"
+              aria-label={`Remove the ${DOCUMENT_LABEL[kind].toLowerCase()}`}
             >
               <Trash2 className="size-3.5" />
             </button>
-          ) : null}
+          )}
         </div>
       </div>
 
@@ -111,16 +97,6 @@ export function FileUploadCard({
             <span className="ml-auto shrink-0 text-text-3">{(slot.file.size / 1024).toFixed(1)} KB</span>
           </div>
 
-          {state === 'pending' && (
-            <ProgressBar
-              value={progress ?? 0}
-              indeterminate={progress === undefined}
-              size="sm"
-              label="Encrypting & uploading…"
-              showValue={progress !== undefined}
-              tone="brand"
-            />
-          )}
         </div>
       ) : (
         <div className="mt-3.5">
@@ -131,7 +107,9 @@ export function FileUploadCard({
             className="flex h-9 w-full items-center justify-center gap-2 rounded-sm border border-border bg-surface text-[12px] font-medium text-text-2 transition-colors hover:bg-hover hover:text-text disabled:opacity-50"
           >
             <FileUp className="size-3.5 text-brand" />
-            <span>Drop file or browse</span>
+            <span>
+              Choose a file<span className="sr-only"> for the {DOCUMENT_LABEL[kind].toLowerCase()}</span>
+            </span>
           </button>
         </div>
       )}
@@ -139,9 +117,13 @@ export function FileUploadCard({
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,.json,.png,.jpg,.jpeg,application/pdf,application/json,image/*"
+        accept=".pdf,.json,.png,.jpg,.jpeg,.webp,application/pdf,application/json,image/*"
         className="hidden"
-        onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+        onChange={(e) => {
+          onFile(e.target.files?.[0] ?? null);
+          // Picking the same file again after removing it has to count as a change.
+          e.target.value = '';
+        }}
       />
     </div>
   );
@@ -170,7 +152,7 @@ export function FileCollectionsShelf({
       <div className="mb-2.5 flex items-center justify-between text-[11px]">
         <div className="flex items-center gap-1.5 font-medium text-text">
           <ShieldCheck className="size-3.5 text-brand" />
-          <span>Staged Claim Documents ({activeEntries.length})</span>
+          <span>{activeEntries.length} of your documents added</span>
         </div>
         <button
           type="button"

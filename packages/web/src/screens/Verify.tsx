@@ -1,16 +1,22 @@
 import type { Certificate, VerifyResult } from '@fc/contracts';
-import { BadgeCheck, CircleDashed, Equal, RefreshCw, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { BadgeCheck, CircleDashed, Download, Equal, RefreshCw, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AppHeader } from '../components/AppHeader';
+import { TamperTest } from '../components/CertificateChecks';
 import { Chip, ErrorNote, Fingerprint, Page, PillButton } from '../components/primitives';
 import { Skeleton } from '../components/ui/skeleton';
 import { api, ApiError } from '../lib/api';
+import { IN_BROWSER } from '../lib/edition';
 import { inr } from '../lib/format';
+import { certificateFile } from '../lib/local/api';
+import type { CertificateFile } from '../lib/local/certificate-file';
+import { href } from '../lib/router';
+import { saveJson } from '../lib/save';
 import { cn } from '../lib/utils';
 
 /**
- * The certificate, and a button that re-runs the engine on the server over
- * the pinned input and compares. "Verified" here means the arithmetic
+ * The certificate, and a button that re-runs the engine over the pinned input
+ * and compares. "Verified" here means the arithmetic
  * reproduced — not that anyone vouched for it, which is a different and much
  * weaker claim.
  */
@@ -19,9 +25,12 @@ export function Verify({ caseId }: { caseId: string }) {
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Only the browser edition holds everything a file needs: the input, and its own public key. */
+  const [file, setFile] = useState<CertificateFile | null>(null);
 
   useEffect(() => {
     api.certificate(caseId).then(setCert).catch((e: ApiError) => setError(e.message));
+    if (IN_BROWSER) certificateFile(caseId).then(setFile, () => undefined);
   }, [caseId]);
 
   async function run() {
@@ -40,7 +49,7 @@ export function Verify({ caseId }: { caseId: string }) {
     <>
       <AppHeader
         title="Certificate"
-        subtitle="Replay the case and you must get the same paise"
+        subtitle="Work the case out again and you must get the same paise"
         chips={
           cert && (
             <Chip tone={cert.invariantHeld ? 'brand' : 'disputed'}>
@@ -50,10 +59,18 @@ export function Verify({ caseId }: { caseId: string }) {
           )
         }
         actions={
-          <PillButton onClick={run} disabled={busy || !cert} size="sm">
-            <RefreshCw className={busy ? 'animate-spin' : undefined} />
-            {busy ? 'Replaying…' : 'Replay on the server'}
-          </PillButton>
+          <>
+            {file && (
+              <PillButton variant="outline" size="sm" onClick={() => saveJson(file, `certificate-${caseId.slice(5, 13)}.json`)}>
+                <Download />
+                Download
+              </PillButton>
+            )}
+            <PillButton onClick={run} disabled={busy || !cert} size="sm">
+              <RefreshCw className={busy ? 'animate-spin' : undefined} />
+              {busy ? 'Working it out…' : 'Check it again'}
+            </PillButton>
+          </>
         }
       />
 
@@ -65,6 +82,7 @@ export function Verify({ caseId }: { caseId: string }) {
         {cert && (
           <>
             {result && <Verdict result={result} />}
+            {file && <TamperTest file={file} />}
 
             <section className="overflow-hidden rounded-xl border border-border bg-surface">
               <header className="border-b border-border px-4 py-2.5">
@@ -72,7 +90,7 @@ export function Verify({ caseId }: { caseId: string }) {
                   What this certificate settles
                 </h2>
                 <p className="mt-0.5 text-[11.5px] text-text-3">
-                  Issued {new Date(cert.issuedAt).toLocaleString()}
+                  Issued {new Date(cert.issuedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                 </p>
               </header>
               <dl className="grid gap-px bg-border sm:grid-cols-3">
@@ -118,7 +136,9 @@ export function Verify({ caseId }: { caseId: string }) {
                   label="Signature"
                   value={
                     cert.signature
-                      ? `Signed with an asymmetric key you can check offline`
+                      ? IN_BROWSER
+                        ? 'Signed with a key that never leaves this browser. It shows the certificate has not changed since, not who made it.'
+                        : 'Signed with an asymmetric key you can check offline'
                       : 'Unsigned — the signing key lives in the pipeline stack, not here'
                   }
                   aside={
@@ -143,6 +163,16 @@ export function Verify({ caseId }: { caseId: string }) {
                 about the result is an argument about a rule, not about what the code happened to do that day.
               </p>
             </section>
+            {file && (
+              <p className="px-1 text-[12px] leading-relaxed text-text-2">
+                The download includes the bill lines, so share it only with someone you would show the bill to. They can
+                test it at{' '}
+                <a href={href({ name: 'check' })} className="font-medium text-text underline underline-offset-2">
+                  Check a certificate
+                </a>
+                .
+              </p>
+            )}
           </>
         )}
       </Page>
@@ -174,8 +204,8 @@ function Verdict({ result }: { result: VerifyResult }) {
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-text-2">
             {ok
-              ? `The server re-ran the engine over the pinned input in ${result.recomputedInMs} ms and arrived at the same result.`
-              : 'The replay produced a different result. Treat the stored figure as unverified.'}
+              ? `The engine ran again over the same input in ${result.recomputedInMs} ms and arrived at the same result.`
+              : 'Working it out again gave a different certificate. Do not rely on this one.'}
             {result.signatureValid !== null &&
               (result.signatureValid ? ' The signature checked out.' : ' The signature did not check out.')}
           </p>

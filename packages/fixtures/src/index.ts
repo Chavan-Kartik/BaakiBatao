@@ -18,3 +18,5 @@ export {
 export type { FixtureLine } from './worked-example';
 export { buildDemoPack } from './worked-example-pack';
 export type { PackFile } from './worked-example-pack';
+export { SAMPLES, billTotal, paidTotal, sampleClaim, samplePack } from './samples';
+export type { SampleClaim, SampleLine } from './samples';

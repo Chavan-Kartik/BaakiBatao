@@ -3,9 +3,10 @@ import { ArrowRight, Check, CircleDashed, Loader, TriangleAlert } from 'lucide-r
 import { useEffect, useState } from 'react';
 import { AppHeader } from '../components/AppHeader';
 import { Chip, Page, PillLink } from '../components/primitives';
-import { api, DOCUMENT_LABEL } from '../lib/api';
+import { api } from '../lib/api';
+import { IN_BROWSER } from '../lib/edition';
 import { inr } from '../lib/format';
-import { FAILURE_LABEL, STATUS_LABEL } from '../lib/labels';
+import { DOCUMENT_LABEL, FAILURE_LABEL, STATUS_LABEL } from '../lib/labels';
 import { href } from '../lib/router';
 import { cn } from '../lib/utils';
 
@@ -16,16 +17,23 @@ import { cn } from '../lib/utils';
  * it got there.
  */
 const STAGES: readonly { label: string; blurb: string; events: readonly CaseEvent['kind'][] }[] = [
-  { label: 'Pack received', blurb: 'Documents stored, encrypted, and checksummed', events: ['PackUploaded'] },
+  {
+    label: 'Pack received',
+    blurb: IN_BROWSER ? 'Documents kept in this browser, and checksummed' : 'Documents stored, encrypted, and checksummed',
+     events: ['PackUploaded'],
+  },
   { label: 'Pack validated', blurb: 'Every required document is present', events: ['PackValidated'] },
   { label: 'Documents identified', blurb: 'Which file is the bill, the sheet, the schedule', events: ['DocumentClassified'] },
   { label: 'Tables read', blurb: 'Line items lifted off the bill and the sheet', events: ['PageExtracted'] },
-  { label: 'Personal details masked', blurb: 'Nothing identifying reaches a model', events: ['Redacted'] },
+  { label: 'Personal details masked', blurb: 'Aadhaar, PAN, GSTIN, phone and email, by their format. Names are not detected', events: ['Redacted'] },
   { label: 'Rows checked against the total', blurb: 'The lines must add up to the printed total', events: ['ChecksumFailed', 'RowsCorrected'] },
   { label: 'Lines categorised', blurb: 'Free text matched to the rulepack’s categories', events: ['Normalised'] },
   { label: 'Settlement reconstructed', blurb: 'The waterfall, in the order the policy sets', events: ['Reconstructed'] },
-  { label: 'Explanation written', blurb: 'Prose over figures the engine already fixed', events: ['ProseWritten'] },
-  { label: 'Certificate issued', blurb: 'Hashed, pinned, and signed', events: ['CertificateIssued'] },
+  // The browser edition has no model, so its explanation is the letter, and this step would only ever say "skipped".
+  ...(IN_BROWSER
+    ? []
+    : [{ label: 'Explanation written', blurb: 'Prose over figures the engine already fixed', events: ['ProseWritten'] as const }]),
+  { label: 'Certificate issued', blurb: 'Hashed, tied to this version of the rules, and signed', events: ['CertificateIssued'] },
 ];
 
 export function Pipeline({ caseId }: { caseId: string }) {
@@ -64,7 +72,7 @@ export function Pipeline({ caseId }: { caseId: string }) {
     <>
       <AppHeader
         title="Pipeline"
-        subtitle="Fourteen functions, one state machine, and nothing adjudicated until the ledger balances"
+        subtitle="Nothing is judged until the bill adds up"
         chips={
           <Chip tone={failed ? 'disputed' : done ? 'brand' : paused ? 'unresolved' : 'neutral'}>
             {STATUS_LABEL[status] ?? status}
@@ -73,7 +81,7 @@ export function Pipeline({ caseId }: { caseId: string }) {
         actions={
           (done || paused) && (
             <PillLink href={href({ name: 'case', caseId, tab: 'review' })} size="sm">
-              {paused ? 'Open the correction grid' : 'Open the review'}
+              {paused ? 'Correct the lines' : 'See the result'}
               <ArrowRight />
             </PillLink>
           )
@@ -177,7 +185,7 @@ export function Pipeline({ caseId }: { caseId: string }) {
         {paused && (
           <div className="rounded-xl border border-unresolved/25 bg-unresolved-soft p-4 text-[12px] leading-relaxed text-text-2">
             The line items do not add up to the printed total on the bill, so the run is paused rather than
-            carried on over numbers we know are wrong. Open the review to correct the rows and resume.
+            carried on over numbers we know are wrong. Correct the lines and it carries on from here.
           </div>
         )}
       </Page>
@@ -200,7 +208,7 @@ function summarise(kind: CaseEvent['kind'], d: Record<string, unknown>): string 
       const total = Object.values((d['countByType'] as Record<string, number>) ?? {}).reduce((a, b) => a + b, 0);
       return total === 0
         ? 'No personal identifiers found to mask'
-        : `${total} personal ${total === 1 ? 'identifier' : 'identifiers'} masked before anything left the bucket`;
+        : `${total} personal ${total === 1 ? 'identifier' : 'identifiers'} masked`;
     }
     case 'ChecksumFailed':
       return `Lines add up to ${money(d['summedRows'])} against a printed ${money(d['printedTotal'])} — paused for a correction`;

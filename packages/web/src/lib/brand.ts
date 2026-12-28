@@ -11,3 +11,10 @@ export const BRAND_MARK = 'BAAKIBATAO';
 
 /** What the product does, in the fewest words that are still true. */
 export const TAGLINE = 'Settlement reconstructor';
+
+export const REPO = 'https://github.com/Chavan-Kartik/BaakiBatao';
+
+export const AUTHORS = [
+  { name: 'Kartik Chavan', url: 'https://github.com/Chavan-Kartik' },
+  { name: 'Eshan05', url: 'https://github.com/Eshan05' },
+] as const;

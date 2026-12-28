@@ -269,7 +269,7 @@ export function Panel({
             <div className="truncate text-[12.5px] font-semibold tracking-[-0.02em] text-text">{title}</div>
             {subtitle && <div className="truncate text-[11px] text-text-3">{subtitle}</div>}
           </div>
-          {action && <div className="flex shrink-0 items-center gap-1.5">{action}</div>}
+          {action && <div className="flex flex-wrap items-center gap-1.5">{action}</div>}
         </header>
       )}
       <div className={cn('scroll-quiet min-h-0 flex-1 overflow-auto', bodyClassName)}>{children}</div>

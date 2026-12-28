@@ -1,5 +1,4 @@
-import type { Bucket, ClauseEffect, UnresolvedReason } from '@fc/contracts';
-import type { StepId } from '@fc/contracts';
+import type { Bucket, ClauseEffect, DocumentKind, RoomCategory, StepId, UnresolvedReason } from '@fc/contracts';
 
 export const STEP_LABEL: Record<StepId, string> = {
   ADMISSIBILITY: 'Admissibility',
@@ -94,4 +93,22 @@ export const BUCKET_VERDICT: Record<Bucket, (amount: string) => string> = {
   INCORRECTLY_APPLIED: (a) => `${a} was withheld with no clause behind it.`,
   CORRECTLY_APPLIED: (a) => `${a} is withheld lawfully — the policy says so.`,
   UNRESOLVED: (a) => `${a} we will not judge either way.`,
+};
+
+export const DOCUMENT_LABEL: Record<DocumentKind, string> = {
+  ITEMISED_BILL: 'Itemised hospital bill',
+  DEDUCTION_SHEET: 'Deduction sheet',
+  SETTLEMENT_LETTER: 'Settlement letter',
+  POLICY_SCHEDULE: 'Policy schedule',
+  POLICY_WORDING: 'Policy wording',
+  ENDORSEMENT: 'Endorsement / rider',
+};
+
+export const ROOM_LABEL: Record<RoomCategory, string> = {
+  GENERAL_WARD: 'General ward',
+  SHARED_TWIN: 'Twin sharing',
+  SINGLE_PRIVATE: 'Single private room',
+  DELUXE: 'Deluxe room',
+  SUITE: 'Suite',
+  ICU: 'ICU',
 };

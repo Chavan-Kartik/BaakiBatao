@@ -49,9 +49,9 @@ export function BillTable({
   return (
     <Panel
       title="The bill, line by line"
-      subtitle={`${view.rows.length} lines · select one to read the reasoning`}
+      subtitle={`${view.rows.length} lines. Select one to read the reasoning.`}
       action={
-        <div className="flex items-center gap-0.5">
+        <div className="flex flex-wrap items-center gap-0.5">
           <FilterChip active={filter === 'all'} count={view.rows.length} onClick={() => onFilter('all')}>
             All
           </FilterChip>
@@ -114,7 +114,7 @@ export function BillTable({
           <TableRow
             onClick={() => onSelect(-1)}
             className={cn(
-              'cursor-pointer border-t border-border-strong bg-canvas/60',
+              'relative cursor-pointer border-t border-border-strong bg-canvas/60',
               selectedIndex === -1 && 'bg-selected',
             )}
           >
@@ -124,9 +124,13 @@ export function BillTable({
                   <Layers className="size-3.5" strokeWidth={1.75} />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[12.5px] font-semibold tracking-[-0.01em] text-text">
+                  <RowButton
+                    pressed={selectedIndex === -1}
+                    onSelect={() => onSelect(-1)}
+                    className="text-[12.5px] font-semibold tracking-[-0.01em] text-text"
+                  >
                     Taken off the whole claim
-                  </div>
+                  </RowButton>
                   <div className="text-[11px] text-text-3">Deductible, co-pay, and anything left unexplained</div>
                 </div>
               </div>
@@ -142,6 +146,36 @@ export function BillTable({
         </TableBody>
       </Table>
     </Panel>
+  );
+}
+
+/**
+ * The row's name, as a button. A click anywhere on the row selects it; this is
+ * the same action for a keyboard or a screen reader, which cannot click a row.
+ */
+function RowButton({
+  pressed,
+  onSelect,
+  className,
+  children,
+}: {
+  pressed: boolean;
+  onSelect: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      className={cn('block rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand', className)}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -181,7 +215,13 @@ function LineRow({
         <div className="flex items-start gap-2.5">
           <CategoryIcon category={row.category} tone={tone} className="mt-px" />
           <div className="min-w-0">
-            <div className="text-[12.5px] font-medium leading-tight tracking-[-0.01em] text-text">{row.desc}</div>
+            <RowButton
+              pressed={selected}
+              onSelect={onSelect}
+              className="text-[12.5px] font-medium leading-tight tracking-[-0.01em] text-text"
+            >
+              {row.desc}
+            </RowButton>
             <div className="mt-0.5 text-[11px] text-text-3">
               {row.category === null ? (
                 <span className="text-unresolved">Could not be categorised</span>

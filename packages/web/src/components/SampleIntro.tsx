@@ -1,56 +1,14 @@
 import type { Bucket } from '@fc/contracts';
-import { CircleCheck, TriangleAlert } from 'lucide-react';
-import { useMemo } from 'react';
-import { Badge, Card, Chip, Money, PillLink, Square } from './components/primitives';
-import { BRAND, TAGLINE } from './lib/brand';
-import { buildDemoCaseView, type CaseView } from './lib/case';
-import { inr } from './lib/format';
-import { cn } from './lib/utils';
-import { Workspace } from './screens/Review';
+import { ArrowRight, CircleCheck, TriangleAlert } from 'lucide-react';
+import { BRAND } from '../lib/brand';
+import type { CaseView } from '../lib/case';
+import { inr } from '../lib/format';
+import { href } from '../lib/router';
+import { cn } from '../lib/utils';
+import { Badge, Card, Chip, Money, PillLink } from './primitives';
 
-const REPO = 'https://github.com/Chavan-Kartik/BaakiBatao';
-
-/**
- * The static demo: one made-up claim, settled in the browser by @fc/engine.
- *
- * It replaces the product shell rather than disabling parts of it. Uploads,
- * the case list, the live pipeline and signed certificates all need the
- * server, so none of them is offered here, and the footer says so.
- */
-export function DemoApp() {
-  const view = useMemo(() => buildDemoCaseView(), []);
-
-  return (
-    <div className="flex min-h-dvh flex-col bg-canvas font-geist tracking-[-0.01em] text-text">
-      <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex h-[52px] w-full max-w-[1400px] items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Square size={12} className="shrink-0 rounded-[2px]" />
-            <span className="min-w-0">
-              <span className="block truncate text-[14px] font-semibold leading-none tracking-[-0.035em]">
-                {BRAND}
-              </span>
-              <span className="mt-1 block truncate text-[10.5px] leading-none text-text-2">
-                {TAGLINE}
-              </span>
-            </span>
-          </div>
-          <PillLink href={REPO} target="_blank" rel="noreferrer" variant="outline" size="sm">
-            Code on GitHub
-          </PillLink>
-        </div>
-      </header>
-
-      <main className="flex-1">
-        <Workspace view={view} demo intro={<Intro view={view} />} />
-      </main>
-
-      <Footer />
-    </div>
-  );
-}
-
-function Intro({ view }: { view: CaseView }) {
+/** What the visitor is looking at, before the figures. */
+export function SampleIntro({ view }: { view: CaseView }) {
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.72fr)]">
       <Card className="p-4 sm:p-5">
@@ -67,6 +25,15 @@ function Intro({ view }: { view: CaseView }) {
           The patient, hospital, insurer and amounts are invented. The calculation is real: it ran
           in your browser when this page opened.
         </p>
+        <div className="mt-3.5 flex flex-wrap gap-2">
+          <PillLink href={href({ name: 'new' })}>
+            Try it with documents
+            <ArrowRight />
+          </PillLink>
+          <PillLink href={href({ name: 'lab' })} variant="outline">
+            See how it was tested
+          </PillLink>
+        </div>
         <dl className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-3">
           <Verdict bucket="INCORRECTLY_APPLIED">The rules do not support this cut.</Verdict>
           <Verdict bucket="CORRECTLY_APPLIED">The policy allows this cut.</Verdict>
@@ -152,49 +119,5 @@ function SumRow({
         <Money value={value} className={cn('text-[13px]', total && 'font-semibold')} />
       </dd>
     </div>
-  );
-}
-
-function Footer() {
-  return (
-    <footer className="border-t border-border bg-surface">
-      <div className="mx-auto grid w-full max-w-[1400px] gap-5 px-4 py-6 text-[12.5px] leading-relaxed text-text-2 sm:px-6 md:grid-cols-3">
-        <div>
-          <h2 className="font-semibold text-text">Not legal advice</h2>
-          <p className="mt-1">
-            This page shows arithmetic and the clauses behind it. It does not advise you on your
-            rights.
-          </p>
-        </div>
-        <div>
-          <h2 className="font-semibold text-text">What this demo leaves out</h2>
-          <p className="mt-1">
-            Uploading your own papers, reading scanned documents and signed certificates need a
-            server. They are in the code, but not on this page.
-          </p>
-        </div>
-        <div>
-          <h2 className="font-semibold text-text">Built by</h2>
-          <p className="mt-1">
-            <FooterLink href="https://github.com/Chavan-Kartik">Kartik Chavan</FooterLink> and{' '}
-            <FooterLink href="https://github.com/Eshan05">Eshan05</FooterLink>, for Bharat Builds
-            Tour: First Commit, September 2026.
-          </p>
-        </div>
-      </div>
-    </footer>
-  );
-}
-
-function FooterLink({ href, children }: { href: string; children: string }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="font-medium text-text underline underline-offset-2"
-    >
-      {children}
-    </a>
   );
 }

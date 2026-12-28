@@ -31,17 +31,18 @@ export function CaseSummary({ view }: { view: CaseView }) {
           tone="accent"
           icon={Wallet}
           hint={
-            view.copayPercent === null
-              ? 'Every rupee has a clause behind it'
+            view.copayPercent === null || view.copayPercent === 0
+              ? 'The cuts no clause supports'
               : `Net of the ${view.copayPercent}% co-pay that rides on it`
           }
         />
         <StatCard label="Hospital billed" value={inr(view.billTotal)} icon={Receipt} />
         <StatCard label="Insurer paid" value={inr(view.actualPaid)} icon={Banknote} />
+        {/* Lines still undecided can leave our figure below what was paid. */}
         <StatCard
-          label="Short by"
-          value={inr(view.shortfall)}
-          tone="disputed"
+          label={view.shortfall < 0 ? 'Paid above our figure' : 'Short by'}
+          value={inr(Math.abs(view.shortfall))}
+          tone={view.shortfall > 0 ? 'disputed' : 'default'}
           icon={TrendingDown}
           hint={`Against ${inr(view.expectedPayable)} the policy owed`}
         />
