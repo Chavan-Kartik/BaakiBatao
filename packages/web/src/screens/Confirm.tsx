@@ -49,8 +49,12 @@ export function Confirm({ caseId }: { caseId: string }) {
         subtitle="Compare it with your papers. Nothing has been calculated yet."
       />
       {error ? (
-        <Page>
+        <Page className="space-y-3">
           <ErrorNote>{error}</ErrorNote>
+          {/* What was already read is kept, so this carries on from there. */}
+          <PillButton type="button" size="sm" onClick={() => window.location.reload()}>
+            Try again
+          </PillButton>
         </Page>
       ) : !read ? (
         <Page>

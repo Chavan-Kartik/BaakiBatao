@@ -1,4 +1,5 @@
 import type { PageWords } from '@fc/pipeline';
+import { orUnavailable, ReaderUnavailable } from './unavailable';
 import { ocrWords } from './words';
 
 /**
@@ -12,11 +13,18 @@ export interface Ocr {
 }
 
 export async function startOcr(): Promise<Ocr> {
-  const { createWorker, OEM } = await import('tesseract.js');
+  const { createWorker, OEM } = await orUnavailable(import('tesseract.js'));
   const base = `${import.meta.env.BASE_URL}vendor/ocr`;
   let report: (fraction: number) => void = () => undefined;
 
-  const worker = await createWorker('eng', OEM.LSTM_ONLY, {
+  // A worker whose script is missing never answers, so make sure of it first.
+  const script = await orUnavailable(fetch(`${base}/worker.min.js`));
+  if (!script.ok) throw new ReaderUnavailable();
+
+  // If the language model fails to load, `createWorker` neither resolves nor rejects. It only calls the handler.
+  let fail: (reason: unknown) => void = () => undefined;
+  const failed = new Promise<never>((_, reject) => (fail = reject));
+  const starting = createWorker('eng', OEM.LSTM_ONLY, {
     workerPath: `${base}/worker.min.js`,
     corePath: `${base}/core`,
     langPath: `${base}/lang`,
@@ -26,7 +34,9 @@ export async function startOcr(): Promise<Ocr> {
     logger: (m) => {
       if (m.status === 'recognizing text') report(m.progress);
     },
+    errorHandler: (e) => fail(e),
   });
+  const worker = await orUnavailable(Promise.race([starting, failed]));
 
   return {
     async read(image, page, onProgress) {

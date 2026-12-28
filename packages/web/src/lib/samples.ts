@@ -1,4 +1,5 @@
 import type { DocumentKind } from '@fc/contracts';
+import { ApiError } from './api-contract';
 import { SAMPLES } from '@fc/fixtures';
 
 /**
@@ -44,9 +45,10 @@ export const SAMPLE_PACKS: readonly SamplePack[] = [
 ];
 
 export async function fetchSample(path: string): Promise<File> {
-  const res = await fetch(`${import.meta.env.BASE_URL}${path}`);
-  if (!res.ok) throw new Error('The sample could not be loaded. Check your connection and try again.');
-  return new File([await res.blob()], path.split('/').at(-1)!);
+  const res = await fetch(`${import.meta.env.BASE_URL}${path}`).catch(() => null);
+  const body = res?.ok ? await res.blob().catch(() => null) : null;
+  if (!body) throw new ApiError(503, 'The sample could not be loaded. Check your connection and try again.');
+  return new File([body], path.split('/').at(-1)!);
 }
 
 export function sampleFile(id: string, kind: DocumentKind): Promise<File> {

@@ -79,7 +79,10 @@ export function NewCase() {
       for (const target of uploads) {
         const entry = entries.find((e) => e.kind === target.kind)!;
         setBusy(`${IN_BROWSER ? 'Adding' : 'Uploading'} the ${DOCUMENT_LABEL[target.kind].toLowerCase()}…`);
-        await api.upload(target, new Blob([await entry.file.arrayBuffer()], { type: entry.contentType }));
+        const bytes = await entry.file.arrayBuffer().catch(() => {
+          throw new ApiError(400, `${entry.file.name} could not be opened. It may have been moved or renamed. Add it again.`);
+        });
+        await api.upload(target, new Blob([bytes], { type: entry.contentType }));
       }
       // Pages have to be read, and what was read has to be confirmed, before anything is calculated.
       if (IN_BROWSER && entries.some((e) => !e.file.name.toLowerCase().endsWith('.json'))) {

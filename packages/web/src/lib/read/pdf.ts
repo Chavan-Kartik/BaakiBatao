@@ -1,11 +1,11 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { orUnavailable, ReaderUnavailable } from './unavailable';
 
 /** pdf.js and its worker, fetched from this site the first time a PDF is opened. */
 export async function openPdf(bytes: Uint8Array): Promise<PDFDocumentProxy> {
-  const [pdfjs, { default: worker }] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-  ]);
+  const [pdfjs, { default: worker }] = await orUnavailable(
+    Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]),
+  );
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
   const base = `${import.meta.env.BASE_URL}vendor/pdfjs/`;
   try {
@@ -21,6 +21,8 @@ export async function openPdf(bytes: Uint8Array): Promise<PDFDocumentProxy> {
     if (e instanceof Error && e.name === 'PasswordException') {
       throw new Error('This PDF is locked with a password. Save a copy without the password, then add that.');
     }
+    // pdf.js reports a worker it could not load as a failure to open the file.
+    if (e instanceof Error && e.message.includes('worker failed')) throw new ReaderUnavailable();
     throw new Error('This PDF is damaged, or is not really a PDF.');
   }
 }

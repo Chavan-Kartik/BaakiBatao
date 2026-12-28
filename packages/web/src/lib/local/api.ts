@@ -21,6 +21,7 @@ import { loadRulepackV1 } from '@fc/rulepack';
 import { ApiError, type Api } from '../api-contract';
 import { DOCUMENT_LABEL } from '../labels';
 import { readDocument, type OnProgress, type Reading } from '../read';
+import { ReaderUnavailable } from '../read/unavailable';
 import { fileTypeOf, isHeic } from '../read/file-type';
 import { CERTIFICATE_FORMAT, type CertificateFile } from './certificate-file';
 import { publicKeyJwk, signCertificate, verifySignature } from './sign';
@@ -339,6 +340,7 @@ export async function readPack(caseId: string, onProgress: OnProgress): Promise<
       }
       docs.push({ ...about, reading, problem: null });
     } catch (e) {
+      if (e instanceof ReaderUnavailable) throw e;
       docs.push({ ...about, reading: null, problem: e instanceof Error ? e.message : String(e) });
     }
   }
